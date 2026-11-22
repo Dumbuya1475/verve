@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { CoverPreview, CoverPrintView } from "@/components/CoverPreview";
 import { ExportShareDialog } from "@/components/ExportShareDialog";
 import { Icon } from "@/components/Icon";
+import { WhatsNewModal } from "@/components/WhatsNewModal";
 import { trackExportCompleted } from "@/lib/firebase/analytics";
 import { exportCoverPdf, exportCoverWord } from "@/lib/cover/export";
 import { pullRemoteCoverDraft, pushRemoteCoverDraft } from "@/lib/cover/sync";
@@ -618,9 +619,12 @@ export default function CoverPage() {
       />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold text-foreground sm:text-3xl">
-            Cover Page Details
-          </h1>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold text-foreground sm:text-3xl">
+              Cover Page Details
+            </h1>
+            <WhatsNewModal autoOpen={false} />
+          </div>
           <p className="mt-1 text-secondary text-sm sm:text-base">
             Fill in your details, then export a PDF or Word cover.
           </p>

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { BottomNav } from '@/components/BottomNav';
 import { PublicExportCount } from '@/components/PublicExportCount';
 import { PublicUserCount } from '@/components/PublicUserCount';
+import { WhatsNewModal } from '@/components/WhatsNewModal';
 import { Icon } from '@/components/Icon';
 import { COVER_LOGO_PATH } from '@/lib/cover/types';
 import {
@@ -101,6 +102,8 @@ export default function LandingPage() {
                 GitHub
               </a>
             </nav>
+
+            <WhatsNewModal />
 
             <Link
               href="/signup"
