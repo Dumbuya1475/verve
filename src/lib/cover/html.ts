@@ -45,8 +45,9 @@ export const COVER_PAGE_CSS = `
   margin: 0 0 0.20in;
 }
 .verve-cover .vc-course-rule {
-  height: 3pt;
-  background: #000;
+  height: 0;
+  border: 0;
+  border-top: 3pt solid #000;
   width: 100%;
 }
 .verve-cover .vc-course h3 {
@@ -132,7 +133,14 @@ export const COVER_PAGE_CSS = `
   font-size: 10pt;
   margin: 0.08in 0 0.04in;
 }
-.verve-cover table.vc-gt thead tr { background: #000; color: #fff; }
+.verve-cover table.vc-gt thead tr,
+.verve-cover table.vc-gt thead th {
+  background: #000;
+  background-color: #000;
+  color: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
 .verve-cover table.vc-gt th,
 .verve-cover table.vc-gt td {
   border: 0.75pt solid #000;
@@ -152,7 +160,7 @@ export const COVER_PAGE_CSS = `
 .verve-cover .vc-grading-left {
   width: 65%;
   border: 1pt solid #000;
-  padding: 0.08in;
+  padding: 0.08in 0.08in 0.16in;
 }
 .verve-cover .vc-grading-left p {
   font-size: 10pt;

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { BottomNav } from '@/components/BottomNav';
 import { PublicExportCount } from '@/components/PublicExportCount';
+import { PublicUserCount } from '@/components/PublicUserCount';
 import { Icon } from '@/components/Icon';
 import { COVER_LOGO_PATH } from '@/lib/cover/types';
 import {
@@ -36,7 +37,7 @@ export const metadata: Metadata = {
 const TICKER_ITEMS = [
   'Verve',
   'Cover pages',
-  'Assignment writer',
+  // 'Assignment writer',
   'PDF export',
   'Word export',
   'Limkokwing',
@@ -117,15 +118,18 @@ export default function LandingPage() {
               </p>
 
               <h1 className="mb-5 text-4xl font-bold leading-[1.08] tracking-tight text-foreground sm:text-5xl lg:text-7xl">
-                Assignment cover pages
+                Cover page generator
                 <span className="block text-secondary">made for students</span>
-                in Sierra Leone
               </h1>
 
               <p className="mb-8 max-w-md text-base leading-relaxed text-secondary sm:text-lg">
                 Create an individual or group assignment cover, preview it, and export as PDF or
                 Word. Start with one free guest export.
               </p>
+              <div className="mb-8 grid max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
+                <PublicUserCount />
+                <PublicExportCount />
+              </div>
 
               <div className="flex w-full flex-col gap-3 sm:flex-row">
                 <Link
@@ -258,7 +262,7 @@ export default function LandingPage() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-4 rounded-[1.5rem] bg-surface p-8">
+            {/* <div className="flex flex-col gap-4 rounded-[1.5rem] bg-surface p-8">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-secondary-container">
                 <Icon name="edit_note" className="text-[26px] text-secondary" />
               </div>
@@ -269,7 +273,7 @@ export default function LandingPage() {
                   as page 1 when you export.
                 </p>
               </div>
-            </div>
+            </div> */}
 
             <div className="flex flex-col gap-4 rounded-[1.5rem] bg-surface p-8">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-secondary-container">
@@ -283,6 +287,61 @@ export default function LandingPage() {
                 </p>
               </div>
             </div>
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="about-developer-heading"
+          className="my-12 grid gap-6 rounded-[2rem] bg-surface px-6 py-10 sm:my-16 sm:grid-cols-[auto_1fr_auto] sm:items-center sm:px-10 sm:py-12"
+        >
+          <img
+            src="/msdumbuya.jpeg"
+            alt="Mohamed Super Dumbuya"
+            className="h-24 w-24 rounded-full object-cover shadow-soft sm:h-28 sm:w-28"
+          />
+          <div>
+            <p className="mb-3 text-xs font-bold uppercase tracking-widest text-primary">
+              About the developer
+            </p>
+            <h2
+              id="about-developer-heading"
+              className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl"
+            >
+              Mohamed Super Dumbuya
+            </h2>
+            <p className="mt-1 text-sm font-semibold text-secondary">
+              Developer and creator of Verve
+            </p>
+            <p className="mt-4 max-w-2xl text-sm leading-relaxed text-secondary sm:text-base">
+              I&apos;m building Verve to make preparing assignment covers simpler for university
+              students.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 sm:justify-end">
+            <a
+              href="https://msdumbuya.vercel.app"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-container focus-ring"
+            >
+              View portfolio
+            </a>
+            <a
+              href="https://github.com/Dumbuya1475"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-outline-variant/60 px-5 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-surface-strong focus-ring"
+            >
+              GitHub
+            </a>
+            <a
+              href="https://www.linkedin.com/in/mohamed-super-dumbuya/"
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-full border border-outline-variant/60 px-5 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-surface-strong focus-ring"
+            >
+              LinkedIn
+            </a>
           </div>
         </section>
 

@@ -304,7 +304,7 @@ function courseTable(text: string) {
               left: ghostBorder,
               right: ghostBorder,
             },
-            margins: { top: 0, bottom: 90, left: 0, right: 0 },
+            margins: { top: 216, bottom: 216, left: 0, right: 0 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
@@ -535,7 +535,7 @@ export async function buildCoverWordChildren(params: {
               width: { size: leftWidth, type: WidthType.DXA },
               verticalAlign: VerticalAlign.TOP,
               borders: { top: solidBorder, bottom: solidBorder, left: solidBorder, right: solidBorder },
-              margins: { top: 80, bottom: 80, left: 80, right: 80 },
+              margins: { top: 80, bottom: 180, left: 80, right: 80 },
               children: [
                 new Paragraph({
                   spacing: LINE_1_5,
@@ -567,11 +567,17 @@ export async function buildCoverWordChildren(params: {
                   ],
                 }),
                 new Paragraph({
-                  spacing: { ...LINE_1_5, before: 80, after: 120 },
+                  spacing: { ...LINE_1_5, before: 80, after: 240 },
                   children: [new TextRun({ text: 'Remark', font: FONT, size: SIZE_BODY })],
                 }),
-                new Paragraph({ spacing: LINE_1_5, children: [new TextRun({ text: 'DATE :', font: FONT, size: SIZE_BODY })] }),
-                new Paragraph({ spacing: LINE_1_5, children: [new TextRun({ text: 'TIME :', font: FONT, size: SIZE_BODY })] }),
+                new Paragraph({
+                  spacing: { ...LINE_1_5, after: 240 },
+                  children: [new TextRun({ text: 'DATE :', font: FONT, size: SIZE_BODY })],
+                }),
+                new Paragraph({
+                  spacing: { ...LINE_1_5, after: 240 },
+                  children: [new TextRun({ text: 'TIME :', font: FONT, size: SIZE_BODY })],
+                }),
                 new Paragraph({ spacing: LINE_1_5, children: [new TextRun({ text: "RECEIVER'S NAME :", font: FONT, size: SIZE_BODY })] }),
               ],
             }),

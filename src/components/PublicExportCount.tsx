@@ -45,30 +45,31 @@ export function PublicExportCount() {
   }, []);
 
   return (
-    <section className="px-2 pb-8 pt-10 sm:pb-10" aria-label="Verve export total">
-      <div className="mx-auto flex max-w-3xl flex-col items-center gap-2 rounded-container bg-surface px-6 py-7 text-center shadow-soft sm:flex-row sm:justify-center sm:gap-5 sm:px-10">
-        <p
-          className="text-4xl font-bold tracking-tight text-primary"
-          role="status"
-          aria-live="polite"
-          aria-label={
-            countStatus === 'loading'
-              ? 'Loading total exports'
-              : countStatus === 'error'
-                ? 'Total exports unavailable'
-                : `${totalExports?.toLocaleString()} total exports`
-          }
-        >
-          {countStatus === 'loading'
-            ? '…'
+    <div
+      className="flex min-h-24 flex-col items-left justify-left gap-1 rounded-container px-4 py-5 text-left"
+      aria-label="Verve export total"
+    >
+      <p
+        className="text-3xl font-bold tracking-tight text-primary"
+        role="status"
+        aria-live="polite"
+        aria-label={
+          countStatus === 'loading'
+            ? 'Loading total exports'
             : countStatus === 'error'
-              ? 'Unavailable'
-              : totalExports?.toLocaleString()}
-        </p>
-        <p className="text-sm font-semibold text-secondary sm:text-base">
-          total exports created with Verve
-        </p>
-      </div>
-    </section>
+              ? 'Total exports unavailable'
+              : `${totalExports?.toLocaleString()} total exports`
+        }
+      >
+        {countStatus === 'loading'
+          ? '…'
+          : countStatus === 'error'
+            ? 'Unavailable'
+            : totalExports?.toLocaleString()}
+      </p>
+      <p className="text-xs font-semibold text-secondary sm:text-sm">
+        exports created
+      </p>
+    </div>
   );
 }

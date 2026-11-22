@@ -129,7 +129,6 @@ export default function CoverPage() {
   const cloudReadyUserId = useRef<string | null>(null);
   const hasLocalDraftRef = useRef(false);
   const currentDraftRef = useRef({ type, formData, groupMembers });
-  const exportMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setIsClient(true);
@@ -222,7 +221,8 @@ export default function CoverPage() {
     if (!exportMenuOpen) return;
 
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!exportMenuRef.current?.contains(event.target as Node)) {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.closest("[data-cover-export-menu]")) {
         setExportMenuOpen(false);
       }
     };
@@ -530,7 +530,7 @@ export default function CoverPage() {
   };
 
   const exportButtons = (
-    <div ref={exportMenuRef} className="relative flex flex-wrap items-center justify-end gap-2">
+    <div data-cover-export-menu className="relative flex flex-wrap items-center justify-end gap-2">
       <button
         type="button"
         onClick={() => {
