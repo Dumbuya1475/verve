@@ -7,7 +7,12 @@ import { CoverPreview, CoverPrintView } from "@/components/CoverPreview";
 import { ExportShareDialog } from "@/components/ExportShareDialog";
 import { Icon } from "@/components/Icon";
 import { trackExportCompleted } from "@/lib/firebase/analytics";
-import { exportCoverPdf, exportCoverWord } from "@/lib/cover/export";
+import {
+  exportCoverAndImportedDocumentWord,
+  exportCoverPdf,
+  exportCoverWord,
+} from "@/lib/cover/export";
+import { downloadImportedDocx } from "@/lib/cover/importedDocument";
 import { pullRemoteCoverDraft, pushRemoteCoverDraft } from "@/lib/cover/sync";
 import { warmExportModules } from "@/lib/cover/warmExports";
 import {
@@ -86,6 +91,7 @@ const CUSTOM_OPTION = "__custom__";
 const inputClass =
   "w-full min-w-0 bg-surface border border-outline-variant/30 rounded-control px-4 py-2.5 focus-ring focus:bg-surface-strong transition-all text-base";
 const COVER_DRAFT_UPDATED_AT_KEY = "coverDraftUpdatedAt";
+const MAX_IMPORTED_DOCUMENT_SIZE_BYTES = 25 * 1024 * 1024;
 
 function getCoverSyncErrorMessage(error: unknown): string {
   if (
@@ -121,7 +127,8 @@ export default function CoverPage() {
   const [exporting, setExporting] = useState<"pdf" | "word" | null>(null);
   const [filename, setFilename] = useState("");
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [exportFormat, setExportFormat] = useState<"pdf" | "word">("pdf");
+  const [exportFormat, setExportFormat] = useState<"pdf" | "word" | "combined">("pdf");
+  const [importedDocument, setImportedDocument] = useState<File | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [showSurvey, setShowSurvey] = useState(false);
@@ -411,7 +418,7 @@ export default function CoverPage() {
     setType(nextType);
   };
 
-  const runExport = async (kind: "pdf" | "word") => {
+  const runExport = async (kind: "pdf" | "word" | "combined") => {
     if (exporting) return;
     setExportError(null);
 
@@ -422,11 +429,12 @@ export default function CoverPage() {
       return;
     }
 
-    setExporting(kind);
+    const format = kind === "combined" ? "word" : kind;
+    setExporting(format);
     let guestReservationId: string | null = null;
     if (!user) {
       try {
-        guestReservationId = await reserveGuestExport("cover", kind, {
+        guestReservationId = await reserveGuestExport("cover", format, {
           semester: formData.semester,
           faculty: formData.faculty,
           className: formData.className,
@@ -446,6 +454,14 @@ export default function CoverPage() {
     try {
       if (kind === "pdf") {
         await exportCoverPdf({ type, formData, groupMembers, filename });
+      } else if (kind === "combined" && importedDocument) {
+        await exportCoverAndImportedDocumentWord({
+          type,
+          formData,
+          groupMembers,
+          importedDocument,
+          filename,
+        });
       } else {
         await exportCoverWord({ type, formData, groupMembers, filename });
       }
@@ -463,19 +479,21 @@ export default function CoverPage() {
       }
       const offline = typeof navigator !== "undefined" && !navigator.onLine;
       setExportError(
-        offline
-          ? kind === "pdf"
-            ? "Could not create the PDF offline. Open this page once while online, then try again."
-            : "Could not create the Word file offline. Open this page once while online, then try again."
-          : kind === "pdf"
-            ? "Could not create the PDF. Check the preview and try again."
-            : "Could not create the Word file. Check the preview and try again.",
+        kind === "combined" && error instanceof Error
+          ? error.message
+          : offline
+            ? format === "pdf"
+              ? "Could not create the PDF offline. Open this page once while online, then try again."
+              : "Could not create the Word file offline. Open this page once while online, then try again."
+            : format === "pdf"
+              ? "Could not create the PDF. Check the preview and try again."
+              : "Could not create the Word file. Check the preview and try again.",
       );
       setExporting(null);
       return;
     }
 
-    void trackExportCompleted("cover", kind, Boolean(user));
+    void trackExportCompleted("cover", format, Boolean(user));
 
     let shouldShowSurvey = false;
     if (guestReservationId) {
@@ -494,7 +512,7 @@ export default function CoverPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             kind: "cover",
-            format: kind,
+            format,
             metadata: {
               semester: formData.semester,
               faculty: formData.faculty,
@@ -579,11 +597,16 @@ export default function CoverPage() {
           <select
             id="cover-export-format"
             className={`${inputClass} mt-2`}
-            value={exportFormat}
-            onChange={(event) => setExportFormat(event.target.value as "pdf" | "word")}
+            value={exportFormat === "combined" && !importedDocument ? "word" : exportFormat}
+            onChange={(event) =>
+              setExportFormat(event.target.value as "pdf" | "word" | "combined")
+            }
           >
-            <option value="pdf">PDF</option>
-            <option value="word">Word</option>
+            <option value="pdf">PDF — cover page only</option>
+            <option value="word">Word — cover page only</option>
+            <option value="combined" disabled={!importedDocument}>
+              Word — cover + imported document
+            </option>
           </select>
           <label className="mt-3 block text-xs font-semibold uppercase tracking-wide text-secondary" htmlFor="cover-export-filename">
             File name
@@ -622,7 +645,7 @@ export default function CoverPage() {
             Cover Page Details
           </h1>
           <p className="mt-1 text-secondary text-sm sm:text-base">
-            Fill in your details, then export a PDF or Word cover.
+                Fill in your details, then export the cover alone or combine it with an existing Word document.
           </p>
           {user ? (
             <div
@@ -758,6 +781,77 @@ export default function CoverPage() {
             className="flex flex-col gap-4"
             onSubmit={(e) => e.preventDefault()}
           >
+            <section className="rounded-container border border-outline-variant/30 bg-surface p-4">
+              <h2 className="text-sm font-semibold text-foreground">
+                Import an existing Word document
+              </h2>
+              <p className="mt-1 text-sm text-secondary">
+                Import a .docx file to export it with this cover or download each file separately.
+                Your document is processed on this device and is not uploaded.
+              </p>
+              <label
+                className="mt-3 block text-sm font-medium text-secondary"
+                htmlFor="imported-document"
+              >
+                Word document (.docx, up to 25 MB)
+              </label>
+              <input
+                id="imported-document"
+                className={`${inputClass} mt-1`}
+                type="file"
+                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0] ?? null;
+                  if (!file) return;
+
+                  if (!file.name.toLowerCase().endsWith(".docx")) {
+                    setExportError("Choose a Word document (.docx) to import.");
+                    event.currentTarget.value = "";
+                    return;
+                  }
+                  if (file.size === 0 || file.size > MAX_IMPORTED_DOCUMENT_SIZE_BYTES) {
+                    setExportError("Choose a .docx file smaller than 25 MB.");
+                    event.currentTarget.value = "";
+                    return;
+                  }
+
+                  setExportError(null);
+                  setImportedDocument(file);
+                  setExportFormat("combined");
+                }}
+              />
+              {importedDocument ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-strong p-3">
+                  <p className="min-w-0 break-all text-sm text-foreground">
+                    {importedDocument.name}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-control px-3 py-1.5 text-sm font-semibold text-primary hover:bg-surface focus-ring"
+                      onClick={() => downloadImportedDocx(importedDocument)}
+                    >
+                      Download document only
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
+                      onClick={() => {
+                        setImportedDocument(null);
+                        setExportFormat("pdf");
+                        const input = document.getElementById(
+                          "imported-document",
+                        );
+                        if (input instanceof HTMLInputElement) input.value = "";
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+
             <div className="flex flex-col gap-1">
               <label
                 className="text-sm font-medium text-secondary"

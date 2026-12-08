@@ -29,6 +29,7 @@ import {
 import { A4_HEIGHT_PX, A4_WIDTH_PX, COVER_LOGO_PATH } from './types';
 import type { CoverFormData, CoverType, GroupMember } from './types';
 import { exportFilename } from '@/lib/exports/filename';
+import { combineCoverWithImportedDocx } from './importedDocument';
 
 function coverFilename(formData: CoverFormData, ext: 'pdf' | 'docx', filename?: string): string {
   const raw = formData.assignmentTitle || 'Cover_Page';
@@ -622,4 +623,20 @@ export async function exportCoverWord(params: {
 
   const blob = await Packer.toBlob(doc);
   await downloadBlob(blob, coverFilename(formData, 'docx', params.filename));
+}
+
+export async function exportCoverAndImportedDocumentWord(params: {
+  type: CoverType;
+  formData: CoverFormData;
+  groupMembers: GroupMember[];
+  importedDocument: File;
+  filename?: string;
+}): Promise<void> {
+  const coverImage = await captureCoverJpeg(params);
+  const blob = await combineCoverWithImportedDocx(params.importedDocument, coverImage);
+  const filename = coverFilename(params.formData, 'docx', params.filename).replace(
+    /\.docx$/i,
+    '_With_Document.docx',
+  );
+  await downloadBlob(blob, filename);
 }
