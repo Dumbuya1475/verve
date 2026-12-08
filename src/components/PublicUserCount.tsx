@@ -11,7 +11,7 @@ export function PublicUserCount() {
 
     async function loadTotalUsers() {
       try {
-        const response = await fetch('/api/users/total');
+        const response = await fetch('/api/users/total', { cache: 'no-store' });
         if (!response.ok) {
           throw new Error(`Registered user count request failed with HTTP ${response.status}.`);
         }

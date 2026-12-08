@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getFirebaseAdminAuth } from '@/lib/firebase/admin';
 
 export const runtime = 'nodejs';
-export const revalidate = 3600;
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -20,7 +20,7 @@ export async function GET() {
       { totalUsers },
       {
         headers: {
-          'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+          'Cache-Control': 'private, no-store, max-age=0, must-revalidate',
         },
       },
     );

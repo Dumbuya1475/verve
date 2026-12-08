@@ -75,43 +75,7 @@ export default function LandingPage() {
         }}
       />
       <section className="flex min-h-dvh w-full flex-col bg-surface-strong">
-          <header className="flex items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-12">
-            <Link href="/" className="flex shrink-0 items-center rounded-full focus-ring">
-              <img src="/verve_logo.png" alt="Verve" className="h-8 w-auto" />
-            </Link>
-
-            <nav className="hidden items-center gap-8 text-sm font-medium text-foreground md:flex">
-              <Link href="/" className="rounded-full focus-ring hover:text-primary">
-                Home
-              </Link>
-              <Link href="/cover" className="rounded-full focus-ring hover:text-primary">
-                Cover
-              </Link>
-              {/* <Link href="/document" className="rounded-full focus-ring hover:text-primary">
-                Document
-              </Link> */}
-              <Link href="/feedback" className="rounded-full focus-ring hover:text-primary">
-                Feedback
-              </Link>
-              <a
-                href={GITHUB_REPO_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-full focus-ring hover:text-primary"
-              >
-                GitHub
-              </a>
-            </nav>
-
-            <WhatsNewModal />
-
-            <Link
-              href="/signup"
-              className="rounded-full border border-outline-variant/60 px-5 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-surface focus-ring"
-            >
-              Create account
-            </Link>
-          </header>
+ 
 
           <div className="grid min-h-0 flex-1 items-stretch gap-8 lg:grid-cols-2 lg:gap-0">
             <div className="flex flex-col justify-center px-5 py-6 sm:px-8 lg:px-12 lg:py-8">
