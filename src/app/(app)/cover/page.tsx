@@ -1,19 +1,31 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { CoverPreview, CoverPrintView } from "@/components/CoverPreview";
+import {
+  CoverExportDialog,
+  type CoverExportAction,
+} from "@/components/CoverExportDialog";
 import { ExportShareDialog } from "@/components/ExportShareDialog";
 import { Icon } from "@/components/Icon";
+import { ImportedDocumentEditor } from "@/components/ImportedDocumentEditor";
 import { WhatsNewModal } from "@/components/WhatsNewModal";
 import { trackExportCompleted } from "@/lib/firebase/analytics";
 import {
+  exportCoverAndImportedDocumentPdf,
   exportCoverAndImportedDocumentWord,
   exportCoverPdf,
   exportCoverWord,
+  downloadExportFile,
 } from "@/lib/cover/export";
-import { downloadImportedDocx } from "@/lib/cover/importedDocument";
+import {
+  DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS,
+  downloadImportedDocx,
+  importDocxForEditing,
+} from "@/lib/cover/importedDocument";
+import type { ImportedDocumentPageSettings } from "@/lib/cover/importedDocument";
 import { pullRemoteCoverDraft, pushRemoteCoverDraft } from "@/lib/cover/sync";
 import { warmExportModules } from "@/lib/cover/warmExports";
 import {
@@ -127,9 +139,21 @@ export default function CoverPage() {
   ]);
   const [exporting, setExporting] = useState<"pdf" | "word" | null>(null);
   const [filename, setFilename] = useState("");
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [exportFormat, setExportFormat] = useState<"pdf" | "word" | "combined">("pdf");
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [importedDocument, setImportedDocument] = useState<File | null>(null);
+  const [importedDocumentHtml, setImportedDocumentHtml] = useState("");
+  const [importedDocumentHeadingPages, setImportedDocumentHeadingPages] =
+    useState<number[]>([]);
+  const [importedDocumentPageSettings, setImportedDocumentPageSettings] =
+    useState<ImportedDocumentPageSettings>(DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS);
+  const [importedDocumentTocDepth, setImportedDocumentTocDepth] = useState(3);
+  const [importedDocumentWarnings, setImportedDocumentWarnings] = useState(false);
+  const [importingDocument, setImportingDocument] = useState(false);
+  const [offlineToolsReady, setOfflineToolsReady] = useState(false);
+  const [offlineToolsError, setOfflineToolsError] = useState<string | null>(null);
+  const [documentEditorKey, setDocumentEditorKey] = useState(0);
+  const [documentEditorOpen, setDocumentEditorOpen] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [showSurvey, setShowSurvey] = useState(false);
@@ -137,10 +161,17 @@ export default function CoverPage() {
   const cloudReadyUserId = useRef<string | null>(null);
   const hasLocalDraftRef = useRef(false);
   const currentDraftRef = useRef({ type, formData, groupMembers });
+  const handleImportedDocumentHeadingPages = useCallback((pages: number[]) => {
+    setImportedDocumentHeadingPages((current) =>
+      current.length === pages.length &&
+      current.every((page, index) => page === pages[index])
+        ? current
+        : pages,
+    );
+  }, []);
 
   useEffect(() => {
     setIsClient(true);
-    warmExportModules();
     try {
       const savedType = localStorage.getItem("coverType");
       const savedFormData = localStorage.getItem("coverFormData");
@@ -169,6 +200,35 @@ export default function CoverPage() {
     } finally {
       setLocalDraftLoaded(true);
     }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const prepareOfflineTools = () => {
+      void warmExportModules()
+        .then(() => {
+          if (!cancelled) {
+            setOfflineToolsReady(true);
+            setOfflineToolsError(null);
+          }
+        })
+        .catch((error: unknown) => {
+          console.error("Could not prepare offline document tools", error);
+          if (!cancelled) {
+            setOfflineToolsReady(false);
+            setOfflineToolsError(
+              "Could not cache document tools for offline use. Stay online and reload this page to try again.",
+            );
+          }
+        });
+    };
+
+    prepareOfflineTools();
+    window.addEventListener("online", prepareOfflineTools);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", prepareOfflineTools);
+    };
   }, []);
 
   useEffect(() => {
@@ -224,27 +284,6 @@ export default function CoverPage() {
   useEffect(() => {
     currentDraftRef.current = { type, formData, groupMembers };
   }, [type, formData, groupMembers]);
-
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element) || !target.closest("[data-cover-export-menu]")) {
-        setExportMenuOpen(false);
-      }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExportMenuOpen(false);
-    };
-
-    document.addEventListener("pointerdown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [exportMenuOpen]);
 
   useEffect(() => {
     if (!localDraftLoaded || authLoading) return;
@@ -419,28 +458,118 @@ export default function CoverPage() {
     setType(nextType);
   };
 
-  const runExport = async (kind: "pdf" | "word" | "combined") => {
-    if (exporting) return;
+  const importDocument = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0] ?? null;
+    if (!file) return;
+
+    if (!file.name.toLowerCase().endsWith(".docx")) {
+      setExportError("Choose a Word document (.docx) to import.");
+      input.value = "";
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_IMPORTED_DOCUMENT_SIZE_BYTES) {
+      setExportError("Choose a .docx file smaller than 25 MB.");
+      input.value = "";
+      return;
+    }
+    if (!navigator.onLine && !offlineToolsReady) {
+      setExportError(
+        "Connect to the internet once to cache the Word import tools, then you can import documents offline.",
+      );
+      input.value = "";
+      return;
+    }
+
     setExportError(null);
+    setImportingDocument(true);
+    try {
+      const result = await importDocxForEditing(file);
+      setImportedDocument(file);
+      setImportedDocumentHtml(result.html);
+      setImportedDocumentHeadingPages([]);
+      setImportedDocumentPageSettings(result.pageSettings);
+      setImportedDocumentTocDepth(3);
+      setImportedDocumentWarnings(result.warnings);
+      setDocumentEditorKey((key) => key + 1);
+      setDocumentEditorOpen(true);
+    } catch (error) {
+      console.error("Could not import Word document", error);
+      setExportError("Could not open this Word document. Try a valid .docx file.");
+    } finally {
+      setImportingDocument(false);
+      input.value = "";
+    }
+  };
+
+  const clearImportedDocument = () => {
+    setImportedDocument(null);
+    setImportedDocumentHtml("");
+    setImportedDocumentHeadingPages([]);
+    setImportedDocumentPageSettings(DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS);
+    setImportedDocumentTocDepth(3);
+    setImportedDocumentWarnings(false);
+    setDocumentEditorOpen(false);
+    setDocumentEditorKey((key) => key + 1);
+  };
+
+  const runExport = async (
+    kind: CoverExportAction,
+    shareDocument = false,
+  ): Promise<boolean> => {
+    if (exporting) return false;
+    setExportError(null);
+    setExportNotice(null);
+    const includesDocument = kind === "combined-pdf" || kind === "combined-word";
+
+    if (
+      includesDocument &&
+      (!importedDocument || !importedDocumentHtml)
+    ) {
+      setExportError("Import a Word document before exporting it.");
+      return false;
+    }
 
     if (authLoading) {
       setExportError(
         "Checking your sign-in status. Please try again in a moment.",
       );
-      return;
+      return false;
     }
 
-    const format = kind === "combined" ? "word" : kind;
+    if (!navigator.onLine && !offlineToolsReady) {
+      setExportError(
+        "Connect to the internet once to cache the document tools before exporting offline.",
+      );
+      return false;
+    }
+
+    if (!navigator.onLine && !user) {
+      setExportError(
+        "Offline exports are available while signed in. Guest exports need a connection to verify the free-export limit.",
+      );
+      return false;
+    }
+
+    const format = kind.endsWith("-word") ? "word" : "pdf";
+    const exportKind = "cover";
     setExporting(format);
     let guestReservationId: string | null = null;
+    let fileToShare: File | null = null;
     if (!user) {
       try {
-        guestReservationId = await reserveGuestExport("cover", format, {
-          semester: formData.semester,
-          faculty: formData.faculty,
-          className: formData.className,
-          studentName: formData.studentName,
-        });
+        guestReservationId = await reserveGuestExport(
+          exportKind,
+          format,
+          exportKind === "cover"
+            ? {
+                semester: formData.semester,
+                faculty: formData.faculty,
+                className: formData.className,
+                studentName: formData.studentName,
+              }
+            : undefined,
+        );
       } catch (error) {
         const message =
           error instanceof Error
@@ -448,23 +577,76 @@ export default function CoverPage() {
             : "Could not verify your free export.";
         setExportError(message);
         setExporting(null);
-        return;
+        return false;
       }
     }
 
     try {
-      if (kind === "pdf") {
-        await exportCoverPdf({ type, formData, groupMembers, filename });
-      } else if (kind === "combined" && importedDocument) {
-        await exportCoverAndImportedDocumentWord({
+      if (kind === "cover-pdf") {
+        fileToShare = await exportCoverPdf({
           type,
           formData,
           groupMembers,
-          importedDocument,
+          filename,
+          download: !shareDocument,
+        });
+      } else if (kind === "cover-word") {
+        fileToShare = await exportCoverWord({
+          type,
+          formData,
+          groupMembers,
+          filename,
+          download: !shareDocument,
+        });
+      } else if (kind === "combined-pdf" && importedDocument) {
+        fileToShare = await exportCoverAndImportedDocumentPdf({
+          type,
+          formData,
+          groupMembers,
+          documentHtml: importedDocumentHtml,
+          documentTitle: importedDocument.name.replace(/\.docx$/i, ""),
+          pageSettings: importedDocumentPageSettings,
+          tocDepth: importedDocumentTocDepth,
+          tocPageNumbers: importedDocumentHeadingPages,
+          download: !shareDocument,
           filename,
         });
-      } else {
-        await exportCoverWord({ type, formData, groupMembers, filename });
+      } else if (kind === "combined-word" && importedDocument) {
+        fileToShare = await exportCoverAndImportedDocumentWord({
+          type,
+          formData,
+          groupMembers,
+          documentHtml: importedDocumentHtml,
+          documentTitle: importedDocument.name.replace(/\.docx$/i, ""),
+          pageSettings: importedDocumentPageSettings,
+          tocDepth: importedDocumentTocDepth,
+          filename,
+          download: !shareDocument,
+        });
+      }
+      if (shareDocument && fileToShare) {
+        const title = fileToShare.name.replace(/\.(docx|pdf)$/i, "");
+        const text = "Sharing an edited assignment document from Verve.";
+        const canShareFile =
+          typeof navigator.share === "function" &&
+          navigator.canShare?.({ files: [fileToShare] }) === true;
+        if (canShareFile) {
+          try {
+            await navigator.share({ files: [fileToShare], title, text });
+          } catch (error) {
+            if (error instanceof Error && error.name === "AbortError") throw error;
+            console.error("Native file sharing failed; downloading the file instead", error);
+            await downloadExportFile(fileToShare);
+            setExportNotice(
+              "Native file sharing is unavailable here, so the file was downloaded instead.",
+            );
+          }
+        } else {
+          await downloadExportFile(fileToShare);
+          setExportNotice(
+            "Native file sharing is unavailable here, so the file was downloaded instead.",
+          );
+        }
       }
     } catch (error) {
       console.error(error);
@@ -478,9 +660,17 @@ export default function CoverPage() {
           );
         }
       }
+      if (
+        shareDocument &&
+        error instanceof Error &&
+        error.name === "AbortError"
+      ) {
+        setExporting(null);
+        return false;
+      }
       const offline = typeof navigator !== "undefined" && !navigator.onLine;
       setExportError(
-        kind === "combined" && error instanceof Error
+        includesDocument && error instanceof Error
           ? error.message
           : offline
             ? format === "pdf"
@@ -491,10 +681,10 @@ export default function CoverPage() {
               : "Could not create the Word file. Check the preview and try again.",
       );
       setExporting(null);
-      return;
+      return false;
     }
 
-    void trackExportCompleted("cover", format, Boolean(user));
+    void trackExportCompleted(exportKind, format, Boolean(user));
 
     let shouldShowSurvey = false;
     if (guestReservationId) {
@@ -503,7 +693,9 @@ export default function CoverPage() {
       } catch (error) {
         console.error("Guest export tracking failed", error);
         setExportError(
-          "Your file was created, but its guest export could not be recorded. Keep this browser open and try again shortly.",
+          navigator.onLine
+            ? "Your file was created, but its guest export could not be recorded. Keep this browser open and try again shortly."
+            : "Your file was created, but guest export tracking could not complete offline.",
         );
       }
     } else {
@@ -512,14 +704,18 @@ export default function CoverPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            kind: "cover",
+            kind: exportKind,
             format,
-            metadata: {
-              semester: formData.semester,
-              faculty: formData.faculty,
-              className: formData.className,
-              studentName: formData.studentName,
-            },
+            ...(exportKind === "cover"
+              ? {
+                  metadata: {
+                    semester: formData.semester,
+                    faculty: formData.faculty,
+                    className: formData.className,
+                    studentName: formData.studentName,
+                  },
+                }
+              : {}),
           }),
         });
         if (!response.ok) {
@@ -538,29 +734,19 @@ export default function CoverPage() {
       } catch (error) {
         console.error("Export tracking failed", error);
         setExportError(
-          "Your file was created, but the app server could not be reached to record usage. Check your connection and try again when the app is available.",
+          navigator.onLine
+            ? "Your file was created, but the app server could not be reached to record usage. Check your connection and try again when the app is available."
+            : "Your file was created locally, but its usage could not be recorded while offline.",
         );
       }
     }
     setExporting(null);
-    setExportMenuOpen(false);
     setShowSurvey(shouldShowSurvey);
-    setShareDialogOpen(true);
+    return true;
   };
 
   const exportButtons = (
-    <div data-cover-export-menu className="relative flex flex-wrap items-center justify-end gap-2">
-      <button
-        type="button"
-        onClick={() => {
-          setShowSurvey(false);
-          setShareDialogOpen(true);
-        }}
-        className="bg-surface-strong text-foreground border border-outline-variant/30 px-3 sm:px-4 py-2 rounded-control text-sm font-bold flex items-center gap-2 hover:bg-surface transition-colors shadow-soft focus-ring"
-      >
-        <Icon name="share" className="text-[18px]" />
-        Share
-      </button>
+    <div className="flex flex-wrap items-center justify-end gap-2">
       <button
         type="button"
         onClick={() => setIsFullscreen(true)}
@@ -583,53 +769,13 @@ export default function CoverPage() {
       ) : null}
       <button
         type="button"
-        onClick={() => setExportMenuOpen((open) => !open)}
+        onClick={() => setExportDialogOpen(true)}
         disabled={exporting !== null}
         className="bg-primary text-primary-foreground px-3 sm:px-4 py-2 rounded-control text-sm font-bold flex items-center gap-2 hover:opacity-90 transition-all shadow-soft disabled:opacity-60 focus-ring"
       >
-        <Icon name="download" className="text-[18px]" />
-        Export as
+        <Icon name="share" className="text-[18px]" />
+        Export &amp; Share
       </button>
-      {exportMenuOpen ? (
-        <div className="absolute right-0 top-full z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] rounded-container bg-surface-strong p-4 shadow-soft">
-          <label className="block text-xs font-semibold uppercase tracking-wide text-secondary" htmlFor="cover-export-format">
-            Export as
-          </label>
-          <select
-            id="cover-export-format"
-            className={`${inputClass} mt-2`}
-            value={exportFormat === "combined" && !importedDocument ? "word" : exportFormat}
-            onChange={(event) =>
-              setExportFormat(event.target.value as "pdf" | "word" | "combined")
-            }
-          >
-            <option value="pdf">PDF — cover page only</option>
-            <option value="word">Word — cover page only</option>
-            <option value="combined" disabled={!importedDocument}>
-              Word — cover + imported document
-            </option>
-          </select>
-          <label className="mt-3 block text-xs font-semibold uppercase tracking-wide text-secondary" htmlFor="cover-export-filename">
-            File name
-          </label>
-          <input
-            id="cover-export-filename"
-            className={`${inputClass} mt-2`}
-            type="text"
-            placeholder="Optional custom name"
-            value={filename}
-            onChange={(event) => setFilename(event.target.value)}
-          />
-          <button
-            type="button"
-            onClick={() => runExport(exportFormat)}
-            disabled={exporting !== null}
-            className="mt-3 w-full rounded-control bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground shadow-soft hover:opacity-90 disabled:opacity-60 focus-ring"
-          >
-            {exporting ? "Exporting…" : "Export file"}
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 
@@ -790,8 +936,8 @@ export default function CoverPage() {
                 Import an existing Word document
               </h2>
               <p className="mt-1 text-sm text-secondary">
-                Import a .docx file to export it with this cover or download each file separately.
-                Your document is processed on this device and is not uploaded.
+                Import a .docx file to edit its text, formatting, images, and tables. The cover
+                stays in the cover form above. Your document is processed on this device and is not uploaded.
               </p>
               <label
                 className="mt-3 block text-sm font-medium text-secondary"
@@ -804,52 +950,53 @@ export default function CoverPage() {
                 className={`${inputClass} mt-1`}
                 type="file"
                 accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0] ?? null;
-                  if (!file) return;
-
-                  if (!file.name.toLowerCase().endsWith(".docx")) {
-                    setExportError("Choose a Word document (.docx) to import.");
-                    event.currentTarget.value = "";
-                    return;
-                  }
-                  if (file.size === 0 || file.size > MAX_IMPORTED_DOCUMENT_SIZE_BYTES) {
-                    setExportError("Choose a .docx file smaller than 25 MB.");
-                    event.currentTarget.value = "";
-                    return;
-                  }
-
-                  setExportError(null);
-                  setImportedDocument(file);
-                  setExportFormat("combined");
-                }}
+                disabled={importingDocument || exporting !== null}
+                onChange={(event) => void importDocument(event)}
               />
+              {importingDocument ? (
+                <p className="mt-3 text-sm text-secondary" role="status" aria-live="polite">
+                  Opening your Word document…
+                </p>
+              ) : null}
               {importedDocument ? (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-strong p-3">
-                  <p className="min-w-0 break-all text-sm text-foreground">
-                    {importedDocument.name}
+                <div className="mt-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-strong p-3">
+                    <p className="min-w-0 break-all text-sm font-medium text-foreground">
+                      {importedDocument.name}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
+                        onClick={() => downloadImportedDocx(importedDocument)}
+                      >
+                        Download original
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
+                        onClick={clearImportedDocument}
+                      >
+                        Remove document
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-secondary">
+                    The original stays unchanged. Some fonts, headers, footers, and page layouts may
+                    change in the editor; download the original for an exact copy.
                   </p>
+                  {importedDocumentWarnings ? (
+                    <p className="text-sm text-secondary" role="status">
+                      Some formatting in this file may not be editable in Verve.
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      className="rounded-control px-3 py-1.5 text-sm font-semibold text-primary hover:bg-surface focus-ring"
-                      onClick={() => downloadImportedDocx(importedDocument)}
+                      className="rounded-control border border-outline-variant/50 px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
+                      onClick={() => setDocumentEditorOpen(true)}
                     >
-                      Download document only
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
-                      onClick={() => {
-                        setImportedDocument(null);
-                        setExportFormat("pdf");
-                        const input = document.getElementById(
-                          "imported-document",
-                        );
-                        if (input instanceof HTMLInputElement) input.value = "";
-                      }}
-                    >
-                      Remove
+                      Open document editor
                     </button>
                   </div>
                 </div>
@@ -1198,6 +1345,101 @@ export default function CoverPage() {
           onClose={() => setShareDialogOpen(false)}
           showSurvey={showSurvey}
         />
+      ) : null}
+      {exportDialogOpen ? (
+        <CoverExportDialog
+          hasImportedDocument={Boolean(importedDocument && importedDocumentHtml)}
+          exporting={exporting}
+          error={exportError}
+          notice={exportNotice}
+          filename={filename}
+          onFilenameChange={setFilename}
+          onClose={() => setExportDialogOpen(false)}
+          onExport={runExport}
+        />
+      ) : null}
+      {documentEditorOpen && importedDocument ? (
+        <div
+          className="fixed inset-0 z-[60] overflow-y-auto bg-background p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="imported-document-editor-title"
+        >
+          <div className="mx-auto flex min-h-full w-full max-w-[1600px] flex-col gap-4">
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2
+                  id="imported-document-editor-title"
+                  className="text-xl font-semibold text-foreground sm:text-2xl"
+                >
+                  Edit imported document
+                </h2>
+                <p className="mt-1 break-all text-sm text-secondary">
+                  {importedDocument.name} · Cover page details are edited separately on the cover form.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 focus-ring"
+                  onClick={() => setExportDialogOpen(true)}
+                  disabled={exporting !== null}
+                >
+                  <Icon name="share" /> Export &amp; Share
+                </button>
+                <button
+                  type="button"
+                  className="rounded-control border border-outline-variant/50 px-4 py-2 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
+                  onClick={() => setDocumentEditorOpen(false)}
+                >
+                  Back to cover
+                </button>
+              </div>
+            </header>
+            {exportError ? (
+              <p
+                className="rounded-control bg-error-container px-4 py-3 text-sm text-error"
+                role="alert"
+              >
+                {exportError}
+              </p>
+            ) : null}
+            {/* <p className="text-sm text-secondary">
+              Edit text and layout here; the cover page is still edited on the cover form. Page size,
+              margins, and page breaks are preserved in Word exports. The original file remains
+              available unchanged.
+            </p>
+            {importedDocumentWarnings ? (
+              <p className="text-sm text-secondary" role="status">
+                Some advanced Word formatting or section-specific page layouts may look different after editing. The original file remains available separately.
+              </p>
+            ) : null} */}
+            {offlineToolsReady ? (
+              <p className="text-xs text-secondary" role="status">
+                Document editing and PDF export tools are cached for offline use on this device.
+              </p>
+            ) : offlineToolsError ? (
+              <p className="text-xs text-error" role="status">
+                {offlineToolsError}
+              </p>
+            ) : (
+              <p className="text-xs text-secondary" role="status">
+                Preparing document tools for offline use…
+              </p>
+            )}
+            <ImportedDocumentEditor
+              key={documentEditorKey}
+              initialHtml={importedDocumentHtml}
+              initialPageSettings={importedDocumentPageSettings}
+              initialTocDepth={importedDocumentTocDepth}
+              onChange={setImportedDocumentHtml}
+              onHeadingPageNumbersChange={handleImportedDocumentHeadingPages}
+              onPageSettingsChange={setImportedDocumentPageSettings}
+              onTocDepthChange={setImportedDocumentTocDepth}
+              onError={(message) => setExportError(message || null)}
+            />
+          </div>
+        </div>
       ) : null}
     </div>
   );

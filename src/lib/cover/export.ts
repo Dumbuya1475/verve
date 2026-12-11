@@ -29,7 +29,12 @@ import {
 import { A4_HEIGHT_PX, A4_WIDTH_PX, COVER_LOGO_PATH } from './types';
 import type { CoverFormData, CoverType, GroupMember } from './types';
 import { exportFilename } from '@/lib/exports/filename';
-import { combineCoverWithImportedDocx } from './importedDocument';
+import {
+  combineCoverWithImportedDocx,
+  createEditableDocumentDocx,
+  createDocumentHtmlWithContents,
+  type ImportedDocumentPageSettings,
+} from './importedDocument';
 
 function coverFilename(formData: CoverFormData, ext: 'pdf' | 'docx', filename?: string): string {
   const raw = formData.assignmentTitle || 'Cover_Page';
@@ -68,6 +73,10 @@ async function downloadBlob(blob: Blob, filename: string) {
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export async function downloadExportFile(file: File): Promise<void> {
+  await downloadBlob(file, file.name);
 }
 
 async function waitForImages(doc: globalThis.Document): Promise<void> {
@@ -172,12 +181,242 @@ export async function exportCoverPdf(params: {
   formData: CoverFormData;
   groupMembers: GroupMember[];
   filename?: string;
-}): Promise<void> {
+  download?: boolean;
+}): Promise<File> {
   const image = await captureCoverJpeg(params);
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   pdf.addImage(image, 'JPEG', 0, 0, 210, 297);
-  pdf.save(coverFilename(params.formData, 'pdf', params.filename));
+  const filename = coverFilename(params.formData, 'pdf', params.filename);
+  const file = new File([pdf.output('blob')], filename, { type: 'application/pdf' });
+  if (params.download !== false) await downloadBlob(file, filename);
+  return file;
+}
+
+type PdfDocument = {
+  internal: {
+    getNumberOfPages(): number;
+    pageSize: {
+      getWidth(): number;
+      getHeight(): number;
+    };
+  };
+  setPage(page: number): void;
+  setProperties(properties: { title: string; subject: string }): void;
+  setFontSize(size: number): void;
+  setTextColor(color: number): void;
+  text(
+    text: string,
+    x: number,
+    y: number,
+    options: { align: 'center' },
+  ): void;
+  output(type: 'blob'): Blob;
+};
+
+async function createDocumentPdfFile(params: {
+  html: string;
+  title: string;
+  pageSettings: ImportedDocumentPageSettings;
+  tocDepth: number;
+  tocPageNumbers?: number[];
+  coverImage?: string;
+  filename: string;
+  download?: boolean;
+}): Promise<File> {
+  const contents = createDocumentHtmlWithContents(
+    params.html,
+    params.tocDepth,
+    params.tocPageNumbers ?? [],
+  );
+  const parsed = new DOMParser().parseFromString(contents.html, 'text/html');
+  for (const pageBreak of Array.from(parsed.body.querySelectorAll('[data-page-break]'))) {
+    pageBreak.textContent = '';
+  }
+
+  const contentsSection = parsed.body.querySelector('.verve-generated-table-of-contents');
+  if (contentsSection) {
+    for (const item of Array.from(contentsSection.querySelectorAll('p'))) {
+      const tab = Array.from(item.querySelectorAll('span')).find((span) =>
+        span.textContent?.includes('VERVE_TOC_TAB'),
+      );
+      if (!tab) continue;
+      tab.textContent = '';
+      tab.className = 'verve-pdf-toc-leader';
+      item.style.display = 'flex';
+      item.style.alignItems = 'baseline';
+      item.style.gap = '0.5rem';
+      const link = item.querySelector('a');
+      if (link) link.style.textDecoration = 'none';
+    }
+  }
+
+  if (params.coverImage) {
+    const coverPage = parsed.createElement('div');
+    coverPage.className = 'verve-pdf-cover-page';
+    const image = parsed.createElement('img');
+    image.className = 'verve-pdf-cover-image';
+    image.src = params.coverImage;
+    image.alt = 'Assignment cover page';
+    coverPage.appendChild(image);
+    parsed.body.insertBefore(coverPage, parsed.body.firstChild);
+    const pageBreak = parsed.createElement('div');
+    pageBreak.setAttribute('data-page-break', 'true');
+    parsed.body.insertBefore(pageBreak, coverPage.nextSibling);
+  }
+
+  const pageWidthMm = params.pageSettings.width / 56.692913;
+  const pageHeightMm = params.pageSettings.height / 56.692913;
+  const margins = {
+    top: params.pageSettings.margins.top / 56.692913,
+    right: params.pageSettings.margins.right / 56.692913,
+    bottom: params.pageSettings.margins.bottom / 56.692913,
+    left: params.pageSettings.margins.left / 56.692913,
+  };
+  const contentWidthMm = pageWidthMm - margins.left - margins.right;
+  const contentHeightMm = pageHeightMm - margins.top - margins.bottom;
+  const target = document.createElement('div');
+  target.setAttribute('aria-hidden', 'true');
+  target.style.cssText = [
+    'position:fixed',
+    'left:-100000px',
+    'top:0',
+    `width:${contentWidthMm}mm`,
+    'background:#fff',
+    'color:#111',
+    'font-family:Arial,sans-serif',
+    'font-size:11pt',
+    'line-height:1.5',
+    'overflow-wrap:anywhere',
+  ].join(';');
+
+  const style = parsed.createElement('style');
+  style.textContent = `
+    p { margin: 0 0 0.75em; }
+    h1 { margin: 0 0 0.85em; font-size: 18pt; }
+    h2 { margin: 0 0 0.75em; font-size: 15pt; }
+    h3, h4, h5, h6 { margin: 0 0 0.65em; }
+    .verve-generated-table-of-contents { margin: 0 0 1rem; }
+    .verve-generated-table-of-contents h1 { margin: 0 0 1rem; font-size: 18pt; }
+    .verve-generated-table-of-contents p { margin: 0 0 0.5rem; }
+    .verve-generated-table-of-contents a { color: inherit; }
+    .verve-pdf-toc-leader { flex: 1; min-width: 1rem; border-bottom: 1px dashed #666; }
+    [data-page-break] { display: block; height: 0; margin: 0; }
+    .verve-pdf-cover-page { height: ${contentHeightMm}mm; display: flex; justify-content: center; align-items: center; }
+    .verve-pdf-cover-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+    h1, h2, h3, h4, h5, h6, img:not(.verve-pdf-cover-image), table, tr { break-inside: avoid; page-break-inside: avoid; }
+    table { width: 100%; border-collapse: collapse; }
+    img { max-width: 100%; height: auto; }
+  `;
+  target.appendChild(style);
+  target.insertAdjacentHTML('beforeend', parsed.body.innerHTML);
+  document.body.appendChild(target);
+
+  try {
+    await waitForImages(document);
+    const pdfPageHeightPx = (contentHeightMm * 96) / 25.4;
+    const targetTop = target.getBoundingClientRect().top;
+    for (const pageBreak of Array.from(
+      target.querySelectorAll<HTMLElement>('[data-page-break]'),
+    )) {
+      const pageBreakTop = pageBreak.getBoundingClientRect().top - targetTop;
+      const remainder = pageBreakTop % pdfPageHeightPx;
+      const gap =
+        remainder < 1 || pdfPageHeightPx - remainder < 1
+          ? 0
+          : pdfPageHeightPx - remainder;
+      pageBreak.style.height = `${gap}px`;
+    }
+
+    const { default: html2pdf } = await import('html2pdf.js');
+    const worker = html2pdf()
+      .set({
+        margin: [margins.top, margins.right, margins.bottom, margins.left],
+        image: { type: 'jpeg', quality: 0.98 },
+        enableLinks: true,
+        html2canvas: {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+          windowWidth: Math.ceil((contentWidthMm * 96) / 25.4),
+        },
+        jsPDF: {
+          unit: 'mm',
+          format: [pageWidthMm, pageHeightMm],
+          orientation: pageWidthMm > pageHeightMm ? 'landscape' : 'portrait',
+        },
+      })
+      .from(target)
+      .toPdf();
+    const pdf = (await worker.get('pdf')) as PdfDocument;
+    pdf.setProperties({
+      title: params.title,
+      subject: 'Edited assignment document',
+    });
+    const pageCount = pdf.internal.getNumberOfPages();
+    for (let page = 1; page <= pageCount; page += 1) {
+      pdf.setPage(page);
+      pdf.setFontSize(9);
+      pdf.setTextColor(100);
+      pdf.text(
+        String(page),
+        pdf.internal.pageSize.getWidth() / 2,
+        pdf.internal.pageSize.getHeight() - margins.bottom / 2,
+        { align: 'center' },
+      );
+    }
+    const file = new File([pdf.output('blob')], params.filename, {
+      type: 'application/pdf',
+    });
+    if (params.download !== false) await downloadBlob(file, params.filename);
+    return file;
+  } finally {
+    target.remove();
+  }
+}
+
+export async function exportEditedDocumentPdf(params: {
+  html: string;
+  title: string;
+  pageSettings: ImportedDocumentPageSettings;
+  tocDepth: number;
+  tocPageNumbers?: number[];
+  download?: boolean;
+}): Promise<File> {
+  return createDocumentPdfFile({
+    ...params,
+    filename: exportFilename(params.title, 'Edited_Document', 'pdf'),
+  });
+}
+
+export async function exportCoverAndImportedDocumentPdf(params: {
+  type: CoverType;
+  formData: CoverFormData;
+  groupMembers: GroupMember[];
+  documentHtml: string;
+  documentTitle: string;
+  pageSettings: ImportedDocumentPageSettings;
+  tocDepth: number;
+  tocPageNumbers?: number[];
+  filename?: string;
+  download?: boolean;
+}): Promise<File> {
+  const coverImage = await captureCoverJpeg(params);
+  const filename = coverFilename(params.formData, 'pdf', params.filename).replace(
+    /\.pdf$/i,
+    '_With_Document.pdf',
+  );
+  return createDocumentPdfFile({
+    html: params.documentHtml,
+    title: params.documentTitle,
+    pageSettings: params.pageSettings,
+    tocDepth: params.tocDepth,
+    tocPageNumbers: params.tocPageNumbers,
+    coverImage,
+    filename,
+    download: params.download,
+  });
 }
 
 const noneBorder: IBorderOptions = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
@@ -596,7 +835,8 @@ export async function exportCoverWord(params: {
   formData: CoverFormData;
   groupMembers: GroupMember[];
   filename?: string;
-}): Promise<void> {
+  download?: boolean;
+}): Promise<File> {
   const children = await buildCoverWordChildren(params);
   const { formData } = params;
 
@@ -628,21 +868,60 @@ export async function exportCoverWord(params: {
   });
 
   const blob = await Packer.toBlob(doc);
-  await downloadBlob(blob, coverFilename(formData, 'docx', params.filename));
+  const filename = coverFilename(formData, 'docx', params.filename);
+  const file = new File([blob], filename, {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  if (params.download !== false) await downloadBlob(file, filename);
+  return file;
 }
 
 export async function exportCoverAndImportedDocumentWord(params: {
   type: CoverType;
   formData: CoverFormData;
   groupMembers: GroupMember[];
-  importedDocument: File;
+  documentHtml: string;
+  documentTitle: string;
+  pageSettings: ImportedDocumentPageSettings;
+  tocDepth: number;
   filename?: string;
-}): Promise<void> {
+  download?: boolean;
+}): Promise<File> {
   const coverImage = await captureCoverJpeg(params);
-  const blob = await combineCoverWithImportedDocx(params.importedDocument, coverImage);
+  const documentBlob = await createEditableDocumentDocx(
+    params.documentHtml,
+    params.documentTitle,
+    params.pageSettings,
+    params.tocDepth,
+  );
+  const documentFile = new File([documentBlob], `${params.documentTitle}.docx`, {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const blob = await combineCoverWithImportedDocx(documentFile, coverImage);
   const filename = coverFilename(params.formData, 'docx', params.filename).replace(
     /\.docx$/i,
     '_With_Document.docx',
   );
-  await downloadBlob(blob, filename);
+  const file = new File([blob], filename, { type: blob.type });
+  if (params.download !== false) await downloadBlob(file, filename);
+  return file;
+}
+
+export async function exportEditedDocumentWord(params: {
+  html: string;
+  title: string;
+  pageSettings: ImportedDocumentPageSettings;
+  tocDepth: number;
+  download?: boolean;
+}): Promise<File> {
+  const blob = await createEditableDocumentDocx(
+    params.html,
+    params.title,
+    params.pageSettings,
+    params.tocDepth,
+  );
+  const filename = exportFilename(params.title, 'Edited_Document', 'docx');
+  const file = new File([blob], filename, { type: blob.type });
+  if (params.download !== false) await downloadBlob(file, filename);
+  return file;
 }

@@ -8,14 +8,17 @@ A calm academic workspace for **university students in Sierra Leone** — not a 
 **Source:** [github.com/Dumbuya1475/verve](https://github.com/Dumbuya1475/verve)  
 Clone: `https://github.com/Dumbuya1475/verve.git`
 
-Students fill in an assignment cover page (Individual or Group), preview it against the faculty layout, and export PDF or Word. Later work may add a document body, study material from slides, and gated submit flows. This repository is the cover-page product plus account, feedback, and installable PWA support.
+Students fill in an assignment cover page (Individual or Group), import and edit an existing Word document, and export the cover and document together or separately. The cover remains edited through its existing form. Imported documents are processed locally. The editor preserves page size, margins, and page breaks, with controls to adjust them; complex Word formatting and multi-section layouts may still change. The original file remains available unchanged.
 
 The public name in the UI is **Verve**. CommitCraft is the project name used in design and contributor docs.
 
 ## What you can do today
 
 - Build Individual and Group assignment cover pages
-- Preview and export (PDF / Word)
+- Preview and export cover pages as PDF or Word, or use one Export & Share menu for all formats
+- Import and edit Word (.docx) content, including text, formatting, line height, images, tables, page size, margins, and page breaks
+- Generate a table of contents from document headings, choose included heading levels, and navigate with the editor outline; Word exports include the contents and refresh page references
+- Export an imported assignment together with the cover page as PDF or editable Word (.docx); the cover is inserted as an image
 - Share Verve with classmates after exporting, and answer a short survey after your fourth export
 - Sign up and sign in with **Firebase Auth** (email/password, plus Google)
 - Send product feedback
@@ -111,7 +114,7 @@ The service-account key is a server secret: never use a `NEXT_PUBLIC_` prefix, c
 
 The public homepage shows only the total recorded export count. It is calculated server-side from the `exportEvents` collection and cached for one hour; account and guest counts remain restricted to `/usage`.
 
-Signed-out visitors can make one free export per browser cookie, shared between cover and document exports. Later exports require an account. The guest limit is intended to prevent repeat use in normal browsing; clearing cookies or using another browser may reset it. Guest exports are recorded without a Firebase account and are shown separately in the dashboard. These counts represent recorded export actions, not independently verified downloads: PDF and Word files are still generated in the browser.
+Signed-out visitors can make one free export per browser cookie, shared between cover and document exports. Later exports require an account. The guest limit is intended to prevent repeat use in normal browsing; clearing cookies or using another browser may reset it. Guest exports are recorded without a Firebase account and are shown separately in the dashboard. These counts represent recorded export actions, not independently verified downloads: PDF and cover-page Word files are generated in the browser.
 
 <!-- ## 3. Buy Me a Coffee (optional) -->
 
@@ -142,7 +145,7 @@ After a production (HTTPS) deploy:
 - **iPhone / iPad:** Share → Add to Home Screen.
 - The web app manifest is generated from `src/app/manifest.ts` (`Verve`, standalone display, Warm White theme).
 - A service worker (`public/sw.js`) caches the app shell, Next.js static chunks, and cover assets so the app opens offline after the first visit. Navigations fall back to a cached page, then `/offline`.
-- Editing and downloads work offline: drafts persist in `localStorage`, export libraries (`docx`, `jspdf`, `html2canvas`, `file-saver`) are pre-downloaded on idle while online and served from cache, and export buttons never wait on Firebase session restore. An offline banner shows connection state.
+- Editing and downloads work offline after the app has cached its tools while online: cover drafts persist in `localStorage`, and the import/export libraries are warmed and served from the service-worker cache. Imported document edits stay in the current page session. Signed-out guest exports still require a connection to enforce the one-free-export limit. An offline banner shows connection state.
 
 ## Feedback
 

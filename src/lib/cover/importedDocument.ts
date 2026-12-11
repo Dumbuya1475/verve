@@ -1,8 +1,9 @@
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 
 const DOCUMENT_XML_PATH = 'word/document.xml';
 const DOCUMENT_RELS_PATH = 'word/_rels/document.xml.rels';
 const CONTENT_TYPES_PATH = '[Content_Types].xml';
+const SETTINGS_XML_PATH = 'word/settings.xml';
 const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const RELATIONSHIPS_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE_RELATIONSHIPS_NAMESPACE =
@@ -15,8 +16,28 @@ const A4_HEIGHT_EMU = 10_692_000;
 const A4_WIDTH_TWIPS = 11_906;
 const A4_HEIGHT_TWIPS = 16_838;
 const MAX_DOCUMENT_SIZE_BYTES = 25 * 1024 * 1024;
+const PAGE_BREAK_MARKER = 'VERVE_IMPORTED_PAGE_BREAK';
+const TOC_TAB_MARKER = 'VERVE_TOC_TAB';
+const TOC_PAGE_MARKER_PREFIX = 'VERVE_TOC_PAGE_';
 const DOCX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export type ImportedDocumentPageSettings = {
+  width: number;
+  height: number;
+  margins: {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  };
+};
+
+export const DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS: ImportedDocumentPageSettings = {
+  width: A4_WIDTH_TWIPS,
+  height: A4_HEIGHT_TWIPS,
+  margins: { top: 1440, right: 1440, bottom: 1440, left: 1440 },
+};
 
 function parseXml(xml: string, partName: string): XMLDocument {
   const parsed = new DOMParser().parseFromString(xml, 'application/xml');
@@ -24,6 +45,661 @@ function parseXml(xml: string, partName: string): XMLDocument {
     throw new Error(`The imported document contains invalid ${partName}.`);
   }
   return parsed;
+}
+
+function getWordAttribute(
+  element: Element | undefined,
+  name: string,
+  allowZero = false,
+): number | undefined {
+  const value = element?.getAttributeNS(WORD_NAMESPACE, name);
+  if (value === null || value === undefined || !/^\d+$/.test(value)) return undefined;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && (allowZero ? number >= 0 : number > 0)
+    ? number
+    : undefined;
+}
+
+function getImportedPageSettings(document: XMLDocument): ImportedDocumentPageSettings {
+  const sections = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr'));
+  const section = sections[sections.length - 1];
+  if (!section) return DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS;
+
+  const pageSize = section.getElementsByTagNameNS(WORD_NAMESPACE, 'pgSz')[0];
+  const pageMargins = section.getElementsByTagNameNS(WORD_NAMESPACE, 'pgMar')[0];
+  const defaults = DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS;
+  return {
+    width: getWordAttribute(pageSize, 'w') ?? defaults.width,
+    height: getWordAttribute(pageSize, 'h') ?? defaults.height,
+    margins: {
+      top: getWordAttribute(pageMargins, 'top', true) ?? defaults.margins.top,
+      right: getWordAttribute(pageMargins, 'right', true) ?? defaults.margins.right,
+      bottom: getWordAttribute(pageMargins, 'bottom', true) ?? defaults.margins.bottom,
+      left: getWordAttribute(pageMargins, 'left', true) ?? defaults.margins.left,
+    },
+  };
+}
+
+function createPageBreakRun(document: XMLDocument): Element {
+  const run = document.createElementNS(WORD_NAMESPACE, 'w:r');
+  const text = document.createElementNS(WORD_NAMESPACE, 'w:t');
+  text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  text.textContent = PAGE_BREAK_MARKER;
+  run.appendChild(text);
+  return run;
+}
+
+function createPageBreakParagraph(document: XMLDocument): Element {
+  const paragraph = document.createElementNS(WORD_NAMESPACE, 'w:p');
+  paragraph.appendChild(createPageBreakRun(document));
+  return paragraph;
+}
+
+function insertPageBreakBeforeParagraph(document: XMLDocument, paragraph: Element): void {
+  const marker = createPageBreakParagraph(document);
+  paragraph.parentNode?.insertBefore(marker, paragraph);
+}
+
+function insertPageBreakAfterParagraph(document: XMLDocument, paragraph: Element): void {
+  const marker = createPageBreakParagraph(document);
+  paragraph.parentNode?.insertBefore(marker, paragraph.nextSibling);
+}
+
+function splitParagraphAtPageBreak(document: XMLDocument, pageBreak: Element): void {
+  const run = pageBreak.parentElement;
+  const paragraph = run?.parentElement;
+  if (!run || !paragraph || paragraph.localName !== 'p' || run.parentNode !== paragraph) {
+    let ancestor = pageBreak.parentNode;
+    while (ancestor && (!(ancestor instanceof Element) || ancestor.localName !== 'p')) {
+      ancestor = ancestor.parentNode;
+    }
+    pageBreak.remove();
+    if (ancestor instanceof Element) insertPageBreakBeforeParagraph(document, ancestor);
+    return;
+  }
+
+  const runChildren = Array.from(run.childNodes);
+  const breakIndex = runChildren.indexOf(pageBreak);
+  if (breakIndex < 0) return;
+  const runProperties = runChildren.find(
+    (child) => child instanceof Element && child.localName === 'rPr',
+  );
+  const beforeChildren = runChildren.slice(0, breakIndex).filter((child) => child !== runProperties);
+  const afterChildren = runChildren.slice(breakIndex + 1).filter((child) => child !== runProperties);
+  const cloneRunWithChildren = (children: ChildNode[]) => {
+    const clone = run.cloneNode(false) as Element;
+    if (runProperties) clone.appendChild(runProperties.cloneNode(true));
+    for (const child of children) clone.appendChild(child.cloneNode(true));
+    return clone;
+  };
+  const afterParagraph = paragraph.cloneNode(false) as Element;
+  const paragraphProperties = paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 'pPr')[0];
+  if (paragraphProperties) afterParagraph.appendChild(paragraphProperties.cloneNode(true));
+
+  const parent = paragraph.parentNode;
+  if (!parent) return;
+  const afterRun = cloneRunWithChildren(afterChildren);
+  const hasAfterRunContent = afterChildren.length > 0;
+  const followingParagraphNodes: Node[] = [];
+  let followingNode = run.nextSibling;
+  while (followingNode) {
+    const next = followingNode.nextSibling;
+    followingParagraphNodes.push(followingNode);
+    followingNode = next;
+  }
+
+  if (beforeChildren.length > 0) {
+    paragraph.replaceChild(cloneRunWithChildren(beforeChildren), run);
+  } else {
+    run.remove();
+  }
+  if (hasAfterRunContent) afterParagraph.appendChild(afterRun);
+  for (const child of followingParagraphNodes) afterParagraph.appendChild(child);
+
+  const marker = createPageBreakParagraph(document);
+  parent.insertBefore(marker, paragraph.nextSibling);
+  if (hasAfterRunContent || followingParagraphNodes.length > 0) {
+    parent.insertBefore(afterParagraph, marker.nextSibling);
+  }
+}
+
+function markImportedPageBreaks(document: XMLDocument): void {
+  while (true) {
+    const pageBreak = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'br')).find(
+      (element) => element.getAttributeNS(WORD_NAMESPACE, 'type') === 'page',
+    );
+    if (!pageBreak) break;
+    splitParagraphAtPageBreak(document, pageBreak);
+  }
+
+  while (true) {
+    const pageBreak = Array.from(
+      document.getElementsByTagNameNS(WORD_NAMESPACE, 'lastRenderedPageBreak'),
+    ).find((element) => {
+      let paragraph = element.parentElement;
+      while (paragraph && paragraph.localName !== 'p') {
+        paragraph = paragraph.parentElement;
+      }
+      return !Array.from(
+        paragraph?.getElementsByTagNameNS(WORD_NAMESPACE, 'br') ?? [],
+      ).some((lineBreak) => lineBreak.getAttributeNS(WORD_NAMESPACE, 'type') === 'page');
+    });
+    if (!pageBreak) break;
+    splitParagraphAtPageBreak(document, pageBreak);
+  }
+
+  for (const paragraph of Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'p'))) {
+    const pageBreakBefore = paragraph.getElementsByTagNameNS(
+      WORD_NAMESPACE,
+      'pageBreakBefore',
+    )[0];
+    if (pageBreakBefore) {
+      pageBreakBefore.remove();
+      insertPageBreakBeforeParagraph(document, paragraph);
+    }
+
+    const section = paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr')[0];
+    const breakType = section?.getElementsByTagNameNS(WORD_NAMESPACE, 'type')[0]
+      ?.getAttributeNS(WORD_NAMESPACE, 'val');
+    if (breakType && ['nextPage', 'oddPage', 'evenPage'].includes(breakType)) {
+      insertPageBreakAfterParagraph(document, paragraph);
+    }
+  }
+}
+
+export async function importDocxForEditing(file: File): Promise<{
+  html: string;
+  pageSettings: ImportedDocumentPageSettings;
+  warnings: boolean;
+}> {
+  const { default: jsZip } = await import('jszip');
+  let zip: JSZip;
+  try {
+    zip = await jsZip.loadAsync(file);
+  } catch {
+    throw new Error('The selected file is not a valid .docx document.');
+  }
+
+  const documentPart = zip.file(DOCUMENT_XML_PATH);
+  if (!documentPart) {
+    throw new Error('The selected file is missing its Word document content.');
+  }
+  const document = parseXml(await documentPart.async('string'), 'Word document XML');
+  const sections = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr'));
+  const pageSettings = getImportedPageSettings(document);
+  markImportedPageBreaks(document);
+  zip.file(DOCUMENT_XML_PATH, new XMLSerializer().serializeToString(document));
+  const mammoth = await import('mammoth');
+  const result = await mammoth.convertToHtml({
+    arrayBuffer: await zip.generateAsync({ type: 'arraybuffer' }),
+  });
+  const parsedHtml = new DOMParser().parseFromString(result.value, 'text/html');
+  for (const paragraph of Array.from(parsedHtml.body.querySelectorAll('p'))) {
+    if (paragraph.textContent?.trim() !== PAGE_BREAK_MARKER) continue;
+    const pageBreak = parsedHtml.createElement('div');
+    pageBreak.setAttribute('data-page-break', 'true');
+    pageBreak.textContent = PAGE_BREAK_MARKER;
+    paragraph.replaceWith(pageBreak);
+  }
+  return {
+    html: parsedHtml.body.innerHTML,
+    pageSettings,
+    warnings: result.messages.length > 0 || sections.length > 1,
+  };
+}
+
+export async function createEditableDocumentDocx(
+  html: string,
+  title: string,
+  pageSettings: ImportedDocumentPageSettings = DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS,
+  tocDepth = 3,
+): Promise<Blob> {
+  const { default: htmlToDocx } = await import('@turbodocx/html-to-docx');
+  const contents = createDocumentHtmlWithContents(html, tocDepth, undefined, true);
+  const document = await htmlToDocx(
+    `<html><head><meta charset="UTF-8"></head><body>${contents.html}</body></html>`,
+    null,
+    {
+      title,
+      font: 'Arial',
+      pageSize: { width: pageSettings.width, height: pageSettings.height },
+      margins: pageSettings.margins,
+      browserLayout: true,
+      imageProcessing: { maxRetries: 0, maxImageSize: MAX_DOCUMENT_SIZE_BYTES },
+    },
+  );
+  if (!(document instanceof Blob)) {
+    throw new Error('Could not create the edited Word document in this browser.');
+  }
+  return applyPageSettingsAndBreaks(document, pageSettings, contents.headings);
+}
+
+export function createDocumentHtmlWithContents(
+  html: string,
+  tocDepth: number,
+  tocPageNumbers?: number[],
+  includeWordMarkers = false,
+): {
+  html: string;
+  headings: Array<{ title: string; bookmark: string }>;
+} {
+  const parsed = new DOMParser().parseFromString(html, 'text/html');
+  for (const pageBreak of Array.from(parsed.body.querySelectorAll('[data-page-break]'))) {
+    pageBreak.textContent = includeWordMarkers ? PAGE_BREAK_MARKER : '';
+  }
+  const allHeadings = Array.from(parsed.body.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+    .map((heading, index) => {
+      const title = heading.textContent?.trim() ?? '';
+      if (!title) return null;
+      const bookmark = `VerveHeading${index + 1}`;
+      heading.id = bookmark;
+      return { title, bookmark, level: Number(heading.tagName.slice(1)), index };
+    })
+    .filter(
+      (heading): heading is {
+        title: string;
+        bookmark: string;
+        level: number;
+        index: number;
+      } =>
+        heading !== null,
+    );
+  const headings = allHeadings.filter((heading) => heading.level <= tocDepth);
+  if (headings.length === 0) return { html: parsed.body.innerHTML, headings: [] };
+
+  const contents = parsed.createElement('section');
+  contents.className = 'verve-generated-table-of-contents';
+  const title = parsed.createElement('h1');
+  title.textContent = 'Contents';
+  contents.appendChild(title);
+  for (const heading of headings) {
+    const item = parsed.createElement('p');
+    item.style.marginLeft = `${(heading.level - 1) * 18}px`;
+    const link = parsed.createElement('a');
+    link.href = `#${heading.bookmark}`;
+    link.textContent = heading.title;
+    item.appendChild(link);
+    const tab = parsed.createElement('span');
+    tab.textContent = TOC_TAB_MARKER;
+    item.appendChild(tab);
+    const page = parsed.createElement('span');
+    page.textContent =
+      tocPageNumbers === undefined
+        ? `${TOC_PAGE_MARKER_PREFIX}${heading.bookmark}`
+        : String(tocPageNumbers[heading.index] ?? '');
+    item.appendChild(page);
+    contents.appendChild(item);
+  }
+  parsed.body.insertBefore(contents, parsed.body.firstChild);
+  const contentsPageBreak = parsed.createElement('div');
+  contentsPageBreak.setAttribute('data-page-break', 'true');
+  contentsPageBreak.textContent = includeWordMarkers ? PAGE_BREAK_MARKER : '';
+  parsed.body.insertBefore(contentsPageBreak, contents.nextSibling);
+  return { html: parsed.body.innerHTML, headings };
+}
+
+async function applyPageSettingsAndBreaks(
+  file: Blob,
+  pageSettings: ImportedDocumentPageSettings,
+  tocHeadings: Array<{ title: string; bookmark: string }>,
+): Promise<Blob> {
+  const { default: jsZip } = await import('jszip');
+  const zip = await jsZip.loadAsync(file);
+  const documentPart = zip.file(DOCUMENT_XML_PATH);
+  if (!documentPart) throw new Error('Could not update the exported Word document layout.');
+  const document = parseXml(await documentPart.async('string'), 'exported Word document XML');
+  const body = document.getElementsByTagNameNS(WORD_NAMESPACE, 'body')[0];
+  if (!body) throw new Error('Could not find the exported Word document body.');
+  const sections = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr'));
+  let section = sections[sections.length - 1];
+  if (!section) {
+    section = document.createElementNS(WORD_NAMESPACE, 'w:sectPr');
+    body.appendChild(section);
+  }
+
+  let size = section.getElementsByTagNameNS(WORD_NAMESPACE, 'pgSz')[0];
+  if (!size) size = appendNamespacedElement(document, section, WORD_NAMESPACE, 'w:pgSz');
+  size.setAttributeNS(WORD_NAMESPACE, 'w:w', String(pageSettings.width));
+  size.setAttributeNS(WORD_NAMESPACE, 'w:h', String(pageSettings.height));
+
+  let margins = section.getElementsByTagNameNS(WORD_NAMESPACE, 'pgMar')[0];
+  if (!margins) margins = appendNamespacedElement(document, section, WORD_NAMESPACE, 'w:pgMar');
+  for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
+    margins.setAttributeNS(WORD_NAMESPACE, `w:${edge}`, String(pageSettings.margins[edge]));
+  }
+
+  addContentsBookmarks(document, tocHeadings);
+  addContentsTabStops(document, pageSettings);
+  replaceContentsMarkers(document);
+  const textNodes = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 't'));
+  for (const textNode of textNodes) {
+    const value = textNode.textContent ?? '';
+    if (!value.includes(PAGE_BREAK_MARKER)) continue;
+    const parent = textNode.parentNode;
+    if (!parent) continue;
+    const followingNode = textNode.nextSibling;
+    textNode.remove();
+    const parts = value.split(PAGE_BREAK_MARKER);
+    parts.forEach((part, index) => {
+      if (part) {
+        const text = document.createElementNS(WORD_NAMESPACE, 'w:t');
+        text.textContent = part;
+        if (/^\s|\s$/.test(part)) {
+          text.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+        }
+        parent.insertBefore(text, followingNode);
+      }
+      if (index < parts.length - 1) {
+        const pageBreak = document.createElementNS(WORD_NAMESPACE, 'w:br');
+        pageBreak.setAttributeNS(WORD_NAMESPACE, 'w:type', 'page');
+        parent.insertBefore(pageBreak, followingNode);
+      }
+    });
+  }
+
+  const relationshipsPart = zip.file(DOCUMENT_RELS_PATH);
+  const relationships = relationshipsPart
+    ? parseXml(await relationshipsPart.async('string'), 'Word relationships')
+    : document.implementation.createDocument(RELATIONSHIPS_NAMESPACE, 'Relationships');
+  const contentTypesPart = zip.file(CONTENT_TYPES_PATH);
+  if (!contentTypesPart) {
+    throw new Error('The exported Word document is missing content type information.');
+  }
+  const contentTypes = parseXml(await contentTypesPart.async('string'), 'content types');
+  addPageNumberFooter(zip, document, relationships, contentTypes);
+  await ensureUpdatedFields(zip, document, relationships, contentTypes);
+
+  zip.file(DOCUMENT_XML_PATH, new XMLSerializer().serializeToString(document));
+  zip.file(DOCUMENT_RELS_PATH, new XMLSerializer().serializeToString(relationships));
+  zip.file(CONTENT_TYPES_PATH, new XMLSerializer().serializeToString(contentTypes));
+  return zip.generateAsync({
+    type: 'blob',
+    mimeType: DOCX_CONTENT_TYPE,
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+}
+
+function addContentsBookmarks(
+  document: XMLDocument,
+  headings: Array<{ title: string; bookmark: string }>,
+): void {
+  if (headings.length === 0) return;
+  const paragraphs = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'p'));
+  const contentsEnd = paragraphs.findIndex((paragraph) =>
+    Array.from(paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 't')).some((text) =>
+      (text.textContent ?? '').includes(TOC_PAGE_MARKER_PREFIX),
+    ),
+  );
+  let searchFrom = Math.max(0, contentsEnd + 1);
+  const existingIds = Array.from(
+    document.getElementsByTagNameNS(WORD_NAMESPACE, 'bookmarkStart'),
+  )
+    .map((bookmark) => Number(bookmark.getAttributeNS(WORD_NAMESPACE, 'id')))
+    .filter(Number.isSafeInteger);
+  let nextId = Math.max(0, ...existingIds) + 1;
+
+  for (const heading of headings) {
+    const headingIndex = paragraphs.findIndex((paragraph, index) => {
+      if (index < searchFrom) return false;
+      const text = Array.from(paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 't'))
+        .map((item) => item.textContent ?? '')
+        .join('')
+        .trim();
+      return text === heading.title;
+    });
+    if (headingIndex < 0) continue;
+
+    const paragraph = paragraphs[headingIndex];
+    const bookmarkStart = document.createElementNS(WORD_NAMESPACE, 'w:bookmarkStart');
+    bookmarkStart.setAttributeNS(WORD_NAMESPACE, 'w:id', String(nextId));
+    bookmarkStart.setAttributeNS(WORD_NAMESPACE, 'w:name', heading.bookmark);
+    const paragraphProperties = paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 'pPr')[0];
+    paragraph.insertBefore(
+      bookmarkStart,
+      paragraphProperties?.nextSibling ?? paragraph.firstChild,
+    );
+    const bookmarkEnd = document.createElementNS(WORD_NAMESPACE, 'w:bookmarkEnd');
+    bookmarkEnd.setAttributeNS(WORD_NAMESPACE, 'w:id', String(nextId));
+    paragraph.appendChild(bookmarkEnd);
+    nextId += 1;
+    searchFrom = headingIndex + 1;
+  }
+}
+
+function addContentsTabStops(
+  document: XMLDocument,
+  pageSettings: ImportedDocumentPageSettings,
+): void {
+  for (const paragraph of Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'p'))) {
+    const hasContentsMarker = Array.from(
+      paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 't'),
+    ).some((text) => (text.textContent ?? '').includes(TOC_PAGE_MARKER_PREFIX));
+    if (!hasContentsMarker) continue;
+    let properties = paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 'pPr')[0];
+    if (!properties) {
+      properties = document.createElementNS(WORD_NAMESPACE, 'w:pPr');
+      paragraph.insertBefore(properties, paragraph.firstChild);
+    }
+    const tabs = appendNamespacedElement(document, properties, WORD_NAMESPACE, 'w:tabs');
+    const tab = appendNamespacedElement(document, tabs, WORD_NAMESPACE, 'w:tab');
+    tab.setAttributeNS(WORD_NAMESPACE, 'w:val', 'right');
+    tab.setAttributeNS(WORD_NAMESPACE, 'w:leader', 'hyphen');
+    tab.setAttributeNS(
+      WORD_NAMESPACE,
+      'w:pos',
+      String(pageSettings.width - pageSettings.margins.left - pageSettings.margins.right),
+    );
+  }
+}
+
+function createFieldRuns(document: XMLDocument, instruction: string): Element[] {
+  const createRun = (child: Element) => {
+    const run = document.createElementNS(WORD_NAMESPACE, 'w:r');
+    run.appendChild(child);
+    return run;
+  };
+  const fieldChar = (type: 'begin' | 'separate' | 'end') => {
+    const field = document.createElementNS(WORD_NAMESPACE, 'w:fldChar');
+    field.setAttributeNS(WORD_NAMESPACE, 'w:fldCharType', type);
+    return field;
+  };
+  const instructionText = document.createElementNS(WORD_NAMESPACE, 'w:instrText');
+  instructionText.setAttributeNS(
+    'http://www.w3.org/XML/1998/namespace',
+    'xml:space',
+    'preserve',
+  );
+  instructionText.textContent = ` ${instruction} `;
+  const result = document.createElementNS(WORD_NAMESPACE, 'w:t');
+  result.textContent = '1';
+  return [
+    createRun(fieldChar('begin')),
+    createRun(instructionText),
+    createRun(fieldChar('separate')),
+    createRun(result),
+    createRun(fieldChar('end')),
+  ];
+}
+
+function replaceContentsMarkers(document: XMLDocument): void {
+  const textNodes = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 't'));
+  for (const textNode of textNodes) {
+    const value = textNode.textContent ?? '';
+    const markers = Array.from(
+      value.matchAll(/VERVE_TOC_TAB|VERVE_TOC_PAGE_(VerveHeading\d+)/g),
+    );
+    if (markers.length === 0) continue;
+
+    const run = textNode.parentElement;
+    const paragraph = run?.parentElement;
+    if (!run || !paragraph || paragraph.localName !== 'p') continue;
+    const followingNode = run.nextSibling;
+    run.remove();
+    const appendTextRun = (text: string) => {
+      if (!text) return;
+      const newRun = document.createElementNS(WORD_NAMESPACE, 'w:r');
+      const newText = document.createElementNS(WORD_NAMESPACE, 'w:t');
+      newText.textContent = text;
+      newRun.appendChild(newText);
+      paragraph.insertBefore(newRun, followingNode);
+    };
+    let cursor = 0;
+    for (const marker of markers) {
+      const markerIndex = marker.index ?? cursor;
+      appendTextRun(value.slice(cursor, markerIndex));
+      if (marker[1]) {
+        const bookmark = marker[1];
+        for (const fieldRun of createFieldRuns(document, `PAGEREF ${bookmark} \\h`)) {
+          paragraph.insertBefore(fieldRun, followingNode);
+        }
+      } else {
+        const tabRun = document.createElementNS(WORD_NAMESPACE, 'w:r');
+        tabRun.appendChild(document.createElementNS(WORD_NAMESPACE, 'w:tab'));
+        paragraph.insertBefore(tabRun, followingNode);
+      }
+      cursor = markerIndex + marker[0].length;
+    }
+    appendTextRun(value.slice(cursor));
+  }
+}
+
+function addPageNumberFooter(
+  zip: JSZip,
+  document: XMLDocument,
+  relationships: XMLDocument,
+  contentTypes: XMLDocument,
+): void {
+  let footerPath = 'word/footer1.xml';
+  let footerIndex = 1;
+  while (zip.file(footerPath)) {
+    footerIndex += 1;
+    footerPath = `word/footer${footerIndex}.xml`;
+  }
+  const relationshipId = getNextRelationshipId(relationships);
+  const relationship = relationships.createElementNS(
+    RELATIONSHIPS_NAMESPACE,
+    'Relationship',
+  );
+  relationship.setAttribute('Id', relationshipId);
+  relationship.setAttribute('Type', `${OFFICE_RELATIONSHIPS_NAMESPACE}/footer`);
+  relationship.setAttribute('Target', footerPath.slice('word/'.length));
+  relationships.documentElement.appendChild(relationship);
+
+  const footer = document.implementation.createDocument(WORD_NAMESPACE, 'w:ftr');
+  const paragraph = appendNamespacedElement(
+    footer,
+    footer.documentElement,
+    WORD_NAMESPACE,
+    'w:p',
+  );
+  const paragraphProperties = appendNamespacedElement(
+    footer,
+    paragraph,
+    WORD_NAMESPACE,
+    'w:pPr',
+  );
+  const alignment = appendNamespacedElement(
+    footer,
+    paragraphProperties,
+    WORD_NAMESPACE,
+    'w:jc',
+  );
+  alignment.setAttributeNS(WORD_NAMESPACE, 'w:val', 'center');
+  for (const fieldRun of createFieldRuns(footer, 'PAGE')) {
+    paragraph.appendChild(fieldRun);
+  }
+  zip.file(footerPath, new XMLSerializer().serializeToString(footer));
+
+  ensureContentTypeOverride(
+    contentTypes,
+    `/${footerPath}`,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml',
+  );
+
+  const sections = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr'));
+  for (const section of sections) {
+    for (const existing of Array.from(
+      section.getElementsByTagNameNS(WORD_NAMESPACE, 'footerReference'),
+    )) {
+      if (existing.getAttributeNS(WORD_NAMESPACE, 'type') === 'default') {
+        existing.remove();
+      }
+    }
+    const reference = document.createElementNS(WORD_NAMESPACE, 'w:footerReference');
+    reference.setAttributeNS(WORD_NAMESPACE, 'w:type', 'default');
+    reference.setAttributeNS(OFFICE_RELATIONSHIPS_NAMESPACE, 'r:id', relationshipId);
+    section.insertBefore(reference, section.firstChild);
+  }
+}
+
+function ensureContentTypeOverride(
+  contentTypes: XMLDocument,
+  partName: string,
+  type: string,
+): void {
+  const overrides = Array.from(
+    contentTypes.getElementsByTagNameNS(
+      'http://schemas.openxmlformats.org/package/2006/content-types',
+      'Override',
+    ),
+  );
+  if (overrides.some((override) => override.getAttribute('PartName') === partName)) return;
+  const override = contentTypes.createElementNS(
+    contentTypes.documentElement.namespaceURI,
+    'Override',
+  );
+  override.setAttribute('PartName', partName);
+  override.setAttribute('ContentType', type);
+  contentTypes.documentElement.appendChild(override);
+}
+
+async function ensureUpdatedFields(
+  zip: JSZip,
+  document: XMLDocument,
+  relationships: XMLDocument,
+  contentTypes: XMLDocument,
+): Promise<void> {
+  let settings: XMLDocument;
+  const settingsPart = zip.file(SETTINGS_XML_PATH);
+  if (settingsPart) {
+    settings = parseXml(await settingsPart.async('string'), 'Word settings');
+  } else {
+    settings = document.implementation.createDocument(WORD_NAMESPACE, 'w:settings');
+  }
+  const hasSettingsRelationship = Array.from(
+    relationships.getElementsByTagNameNS(RELATIONSHIPS_NAMESPACE, 'Relationship'),
+  ).some((relationship) => relationship.getAttribute('Type') === `${OFFICE_RELATIONSHIPS_NAMESPACE}/settings`);
+  if (!hasSettingsRelationship) {
+    const relationship = relationships.createElementNS(
+      RELATIONSHIPS_NAMESPACE,
+      'Relationship',
+    );
+    relationship.setAttribute('Id', getNextRelationshipId(relationships));
+    relationship.setAttribute('Type', `${OFFICE_RELATIONSHIPS_NAMESPACE}/settings`);
+    relationship.setAttribute('Target', 'settings.xml');
+    relationships.documentElement.appendChild(relationship);
+  }
+  setUpdateFields(settings);
+  zip.file(SETTINGS_XML_PATH, new XMLSerializer().serializeToString(settings));
+  ensureContentTypeOverride(
+    contentTypes,
+    '/word/settings.xml',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml',
+  );
+}
+
+function setUpdateFields(settings: XMLDocument): void {
+  const existing = settings.getElementsByTagNameNS(WORD_NAMESPACE, 'updateFields')[0];
+  const updateFields =
+    existing ??
+    appendNamespacedElement(
+      settings,
+      settings.documentElement,
+      WORD_NAMESPACE,
+      'w:updateFields',
+    );
+  updateFields.setAttributeNS(WORD_NAMESPACE, 'w:val', 'true');
 }
 
 function createWordElement(document: XMLDocument, name: string): Element {
@@ -247,7 +923,8 @@ export async function combineCoverWithImportedDocx(
 
   let zip: JSZip;
   try {
-    zip = await JSZip.loadAsync(file);
+    const jsZipModule = await import('jszip');
+    zip = await jsZipModule.default.loadAsync(file);
   } catch {
     throw new Error('The selected file is not a valid .docx document.');
   }

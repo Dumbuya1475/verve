@@ -33,7 +33,24 @@ export type IconName =
   | 'arrow_outward'
   | 'arrow_back'
   | 'edit_note'
-  | 'bookmark';
+  | 'bookmark'
+  | 'format_bold'
+  | 'format_italic'
+  | 'format_underlined'
+  | 'font'
+  | 'palette'
+  | 'align_left'
+  | 'align_center'
+  | 'heading'
+  | 'list_bulleted'
+  | 'list_numbered'
+  | 'table'
+  | 'image'
+  | 'redo'
+  | 'page_break'
+  | 'contents'
+  | 'page_size'
+  | 'margins';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -211,6 +228,96 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M4 20l1-4L16.6 4.4a2.1 2.1 0 0 1 3 3L8 19z" />
       <path d="m14.5 6.5 3 3" />
+    </>
+  ),
+  format_bold: (
+    <>
+      <path d="M7 4h6a4 4 0 0 1 0 8H7z" />
+      <path d="M7 12h7a4 4 0 0 1 0 8H7z" />
+    </>
+  ),
+  format_italic: <path d="M14 4h-5m6 16h-5m3-16-5 16" />,
+  format_underlined: (
+    <>
+      <path d="M7 4v6a5 5 0 0 0 10 0V4" />
+      <path d="M5 20h14" />
+    </>
+  ),
+  font: (
+    <>
+      <path d="m4 20 6.5-16h3L20 20" />
+      <path d="M6.5 14h11" />
+    </>
+  ),
+  palette: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.8 1.8 0 0 1 1.3-3.1h1.2a4.9 4.9 0 0 0 4.9-4.9C22 5.9 17.5 3 12 3Z" />
+      <circle cx="7.5" cy="10" r=".8" />
+      <circle cx="10.5" cy="7" r=".8" />
+      <circle cx="15" cy="7.5" r=".8" />
+    </>
+  ),
+  align_left: <path d="M4 6h16M4 10h10M4 14h16M4 18h10" />,
+  align_center: <path d="M4 6h16M7 10h10M4 14h16M7 18h10" />,
+  heading: (
+    <>
+      <path d="M5 5v14M19 5v14M5 12h14" />
+    </>
+  ),
+  list_bulleted: (
+    <>
+      <circle cx="5" cy="6" r="1" />
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="5" cy="18" r="1" />
+      <path d="M10 6h10M10 12h10M10 18h10" />
+    </>
+  ),
+  list_numbered: (
+    <>
+      <path d="M4 5h2v3M4 8h2M4 11h2l-2 2h2M4 17c0-1 2-1 2 0s-2 1-2 2h2" />
+      <path d="M10 6h10M10 12h10M10 18h10" />
+    </>
+  ),
+  table: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="1" />
+      <path d="M3 10h18M3 15h18M9 4v16M15 4v16" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9" r="1.5" />
+      <path d="m4 17 5-5 3 3 3-4 5 6" />
+    </>
+  ),
+  redo: (
+    <>
+      <path d="M20 11v5h-5" />
+      <path d="M19 16a8 8 0 0 0-13-6L4 12" />
+    </>
+  ),
+  page_break: (
+    <>
+      <path d="M5 3h9l5 5v4M14 3v5h5M5 3v18h5" />
+      <path d="M3 15h5m8 0h5M10 15l2-2 2 2-2 2z" />
+    </>
+  ),
+  contents: (
+    <>
+      <path d="M4 5h2M4 10h2M4 15h2M4 20h2M10 5h10M10 10h10M10 15h10M10 20h10" />
+    </>
+  ),
+  page_size: (
+    <>
+      <path d="M6 3h9l4 4v14H6zM15 3v5h4" />
+      <path d="M9 12h7M9 16h7" />
+    </>
+  ),
+  margins: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="1" />
+      <path d="M7 7h10v10H7z" />
     </>
   ),
 };
