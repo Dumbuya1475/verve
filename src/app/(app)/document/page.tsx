@@ -42,6 +42,7 @@ export default function DocumentPage() {
   const [exportFormat, setExportFormat] = useState<'pdf' | 'word'>('pdf');
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
+  const [exportedFile, setExportedFile] = useState<File | null>(null);
   const [showSurvey, setShowSurvey] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('local');
   const [hasCover, setHasCover] = useState(false);
@@ -171,6 +172,7 @@ export default function DocumentPage() {
     }
 
     setExporting(kind);
+    setExportedFile(null);
     let guestReservationId: string | null = null;
     if (!user) {
       try {
@@ -184,12 +186,14 @@ export default function DocumentPage() {
       }
     }
 
+    let file: File;
     try {
       if (kind === 'pdf') {
-        await exportAssignmentPdf(draft, filename);
+        file = await exportAssignmentPdf(draft, filename);
       } else {
-        await exportAssignmentWord(draft, filename);
+        file = await exportAssignmentWord(draft, filename);
       }
+      if (file.size === 0) throw new Error('The exported file is empty. Check the assignment content and try again.');
     } catch (error) {
       console.error(error);
       if (guestReservationId) {
@@ -217,6 +221,7 @@ export default function DocumentPage() {
       return;
     }
 
+    setExportedFile(file);
     void trackExportCompleted('document', kind, Boolean(user));
 
     let shouldShowSurvey = false;
@@ -276,6 +281,7 @@ export default function DocumentPage() {
         type="button"
         onClick={() => {
           setShowSurvey(false);
+          setExportedFile(null);
           setShareDialogOpen(true);
         }}
         className="bg-surface-strong text-foreground border border-outline-variant/30 px-3 sm:px-4 py-2 rounded-control text-sm font-bold flex items-center gap-2 hover:bg-surface transition-colors shadow-soft focus-ring"
@@ -475,6 +481,7 @@ export default function DocumentPage() {
       {shareDialogOpen ? (
         <ExportShareDialog
           onClose={() => setShareDialogOpen(false)}
+          exportedFile={exportedFile}
           showSurvey={showSurvey}
         />
       ) : null}

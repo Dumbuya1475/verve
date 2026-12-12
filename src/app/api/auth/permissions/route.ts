@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { SESSION_COOKIE } from '@/lib/firebase/session';
 import {
   getConfiguredCafePrintUids,
+  isConfiguredAdminUid,
   verifyFirebaseSession,
 } from '@/lib/firebase/admin';
 
@@ -16,6 +17,7 @@ export async function GET() {
     const user = await verifyFirebaseSession(sessionToken);
     return NextResponse.json({
       canPrint: Boolean(user && getConfiguredCafePrintUids().has(user.uid)),
+      canEditImportedDocument: Boolean(user && isConfiguredAdminUid(user.uid)),
     });
   } catch (error) {
     console.error('Could not verify account permissions', error);

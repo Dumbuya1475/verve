@@ -88,6 +88,11 @@ export function getConfiguredAdminUid(): string {
   return uid;
 }
 
+export function isConfiguredAdminUid(uid: string): boolean {
+  const adminUid = process.env.ADMIN_UID?.trim();
+  return Boolean(adminUid && uid === adminUid);
+}
+
 export function getConfiguredCafePrintUids(): Set<string> {
   return new Set(
     (process.env.CAFE_PRINT_UIDS ?? '')

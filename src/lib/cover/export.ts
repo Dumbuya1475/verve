@@ -193,27 +193,6 @@ export async function exportCoverPdf(params: {
   return file;
 }
 
-type PdfDocument = {
-  internal: {
-    getNumberOfPages(): number;
-    pageSize: {
-      getWidth(): number;
-      getHeight(): number;
-    };
-  };
-  setPage(page: number): void;
-  setProperties(properties: { title: string; subject: string }): void;
-  setFontSize(size: number): void;
-  setTextColor(color: number): void;
-  text(
-    text: string,
-    x: number,
-    y: number,
-    options: { align: 'center' },
-  ): void;
-  output(type: 'blob'): Blob;
-};
-
 async function createDocumentPdfFile(params: {
   html: string;
   title: string;
@@ -251,20 +230,6 @@ async function createDocumentPdfFile(params: {
     }
   }
 
-  if (params.coverImage) {
-    const coverPage = parsed.createElement('div');
-    coverPage.className = 'verve-pdf-cover-page';
-    const image = parsed.createElement('img');
-    image.className = 'verve-pdf-cover-image';
-    image.src = params.coverImage;
-    image.alt = 'Assignment cover page';
-    coverPage.appendChild(image);
-    parsed.body.insertBefore(coverPage, parsed.body.firstChild);
-    const pageBreak = parsed.createElement('div');
-    pageBreak.setAttribute('data-page-break', 'true');
-    parsed.body.insertBefore(pageBreak, coverPage.nextSibling);
-  }
-
   const pageWidthMm = params.pageSettings.width / 56.692913;
   const pageHeightMm = params.pageSettings.height / 56.692913;
   const margins = {
@@ -279,8 +244,10 @@ async function createDocumentPdfFile(params: {
   target.setAttribute('aria-hidden', 'true');
   target.style.cssText = [
     'position:fixed',
-    'left:-100000px',
+    'left:0',
     'top:0',
+    'z-index:0',
+    'pointer-events:none',
     `width:${contentWidthMm}mm`,
     'background:#fff',
     'color:#111',
@@ -293,8 +260,9 @@ async function createDocumentPdfFile(params: {
   const style = parsed.createElement('style');
   style.textContent = `
     p { margin: 0 0 0.75em; }
-    h1 { margin: 0 0 0.85em; font-size: 18pt; }
-    h2 { margin: 0 0 0.75em; font-size: 15pt; }
+    h1, h2, h3 { font-size: inherit; }
+    h1 { margin: 0 0 0.85em; }
+    h2 { margin: 0 0 0.75em; }
     h3, h4, h5, h6 { margin: 0 0 0.65em; }
     .verve-generated-table-of-contents { margin: 0 0 1rem; }
     .verve-generated-table-of-contents h1 { margin: 0 0 1rem; font-size: 18pt; }
@@ -302,8 +270,6 @@ async function createDocumentPdfFile(params: {
     .verve-generated-table-of-contents a { color: inherit; }
     .verve-pdf-toc-leader { flex: 1; min-width: 1rem; border-bottom: 1px dashed #666; }
     [data-page-break] { display: block; height: 0; margin: 0; }
-    .verve-pdf-cover-page { height: ${contentHeightMm}mm; display: flex; justify-content: center; align-items: center; }
-    .verve-pdf-cover-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
     h1, h2, h3, h4, h5, h6, img:not(.verve-pdf-cover-image), table, tr { break-inside: avoid; page-break-inside: avoid; }
     table { width: 100%; border-collapse: collapse; }
     img { max-width: 100%; height: auto; }
@@ -328,44 +294,103 @@ async function createDocumentPdfFile(params: {
       pageBreak.style.height = `${gap}px`;
     }
 
-    const { default: html2pdf } = await import('html2pdf.js');
-    const worker = html2pdf()
-      .set({
-        margin: [margins.top, margins.right, margins.bottom, margins.left],
-        image: { type: 'jpeg', quality: 0.98 },
-        enableLinks: true,
-        html2canvas: {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: '#ffffff',
-          logging: false,
-          windowWidth: Math.ceil((contentWidthMm * 96) / 25.4),
-        },
-        jsPDF: {
-          unit: 'mm',
-          format: [pageWidthMm, pageHeightMm],
-          orientation: pageWidthMm > pageHeightMm ? 'landscape' : 'portrait',
-        },
-      })
-      .from(target)
-      .toPdf();
-    const pdf = (await worker.get('pdf')) as PdfDocument;
+    const renderScale = 2;
+    const contentWidthPx = Math.ceil((contentWidthMm * 96) / 25.4);
+    const { default: html2canvasModule } = await import('html2canvas');
+    const html2canvas = unwrapDefault(html2canvasModule);
+    const canvas = await html2canvas(target, {
+      scale: renderScale,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      width: contentWidthPx,
+      height: Math.max(target.scrollHeight, Math.ceil(pdfPageHeightPx)),
+      windowWidth: contentWidthPx,
+      windowHeight: Math.max(target.scrollHeight, Math.ceil(pdfPageHeightPx)),
+      scrollX: 0,
+      scrollY: 0,
+    });
+    if (canvas.width === 0 || canvas.height === 0) {
+      throw new Error('Could not render the imported assignment for PDF export.');
+    }
+
+    const { jsPDF } = await import('jspdf');
+    const orientation = pageWidthMm > pageHeightMm ? 'landscape' : 'portrait';
+    const pdf = new jsPDF({
+      unit: 'mm',
+      format: params.coverImage ? 'a4' : [pageWidthMm, pageHeightMm],
+      orientation: params.coverImage ? 'portrait' : orientation,
+    });
+    if (params.coverImage) {
+      pdf.addImage(params.coverImage, 'JPEG', 0, 0, 210, 297);
+    }
+
+    const pageCanvasHeight = Math.max(1, Math.ceil(pdfPageHeightPx * renderScale));
+    const trailingPixels = canvas.height % pageCanvasHeight;
+    const renderedContentHeight = Math.max(
+      1,
+      canvas.height - (trailingPixels <= 2 ? trailingPixels : 0),
+    );
+    const pageCount = Math.max(
+      1,
+      Math.ceil(renderedContentHeight / pageCanvasHeight),
+    );
+    for (let index = 0; index < pageCount; index += 1) {
+      if (params.coverImage || index > 0) {
+        pdf.addPage([pageWidthMm, pageHeightMm], orientation);
+      }
+
+      const sourceY = index * pageCanvasHeight;
+      const sourceHeight = Math.min(
+        pageCanvasHeight,
+        renderedContentHeight - sourceY,
+      );
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = canvas.width;
+      pageCanvas.height = sourceHeight;
+      const context = pageCanvas.getContext('2d');
+      if (!context) {
+        throw new Error('Could not prepare an assignment PDF page.');
+      }
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+      context.drawImage(
+        canvas,
+        0,
+        sourceY,
+        canvas.width,
+        sourceHeight,
+        0,
+        0,
+        canvas.width,
+        sourceHeight,
+      );
+      const pageContentHeightMm =
+        (sourceHeight / renderScale) * (25.4 / 96);
+      pdf.addImage(
+        pageCanvas.toDataURL('image/jpeg', 0.98),
+        'JPEG',
+        margins.left,
+        margins.top,
+        contentWidthMm,
+        pageContentHeightMm,
+      );
+      const pageNumber = pdf.getNumberOfPages();
+      pdf.setPage(pageNumber);
+      pdf.setFontSize(9);
+      pdf.setTextColor(100);
+      pdf.text(
+        String(pageNumber),
+        pageWidthMm / 2,
+        pageHeightMm - margins.bottom / 2,
+        { align: 'center' },
+      );
+    }
+
     pdf.setProperties({
       title: params.title,
       subject: 'Edited assignment document',
     });
-    const pageCount = pdf.internal.getNumberOfPages();
-    for (let page = 1; page <= pageCount; page += 1) {
-      pdf.setPage(page);
-      pdf.setFontSize(9);
-      pdf.setTextColor(100);
-      pdf.text(
-        String(page),
-        pdf.internal.pageSize.getWidth() / 2,
-        pdf.internal.pageSize.getHeight() - margins.bottom / 2,
-        { align: 'center' },
-      );
-    }
     const file = new File([pdf.output('blob')], params.filename, {
       type: 'application/pdf',
     });
@@ -880,7 +905,9 @@ export async function exportCoverAndImportedDocumentWord(params: {
   type: CoverType;
   formData: CoverFormData;
   groupMembers: GroupMember[];
-  documentHtml: string;
+  documentFile: File;
+  documentHtml?: string;
+  preserveOriginalDocument?: boolean;
   documentTitle: string;
   pageSettings: ImportedDocumentPageSettings;
   tocDepth: number;
@@ -888,16 +915,23 @@ export async function exportCoverAndImportedDocumentWord(params: {
   download?: boolean;
 }): Promise<File> {
   const coverImage = await captureCoverJpeg(params);
-  const documentBlob = await createEditableDocumentDocx(
-    params.documentHtml,
-    params.documentTitle,
-    params.pageSettings,
-    params.tocDepth,
-  );
-  const documentFile = new File([documentBlob], `${params.documentTitle}.docx`, {
-    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  });
-  const blob = await combineCoverWithImportedDocx(documentFile, coverImage);
+  let documentToCombine = params.documentFile;
+  if (!params.preserveOriginalDocument && params.documentHtml !== undefined) {
+    const documentBlob = await createEditableDocumentDocx(
+      params.documentHtml,
+      params.documentTitle,
+      params.pageSettings,
+      params.tocDepth,
+    );
+    documentToCombine = new File(
+      [documentBlob],
+      `${params.documentTitle}.docx`,
+      {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      },
+    );
+  }
+  const blob = await combineCoverWithImportedDocx(documentToCombine, coverImage);
   const filename = coverFilename(params.formData, 'docx', params.filename).replace(
     /\.docx$/i,
     '_With_Document.docx',

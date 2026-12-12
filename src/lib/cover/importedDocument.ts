@@ -4,6 +4,7 @@ const DOCUMENT_XML_PATH = 'word/document.xml';
 const DOCUMENT_RELS_PATH = 'word/_rels/document.xml.rels';
 const CONTENT_TYPES_PATH = '[Content_Types].xml';
 const SETTINGS_XML_PATH = 'word/settings.xml';
+const STYLES_XML_PATH = 'word/styles.xml';
 const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const RELATIONSHIPS_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE_RELATIONSHIPS_NAMESPACE =
@@ -78,6 +79,133 @@ function getImportedPageSettings(document: XMLDocument): ImportedDocumentPageSet
       left: getWordAttribute(pageMargins, 'left', true) ?? defaults.margins.left,
     },
   };
+}
+
+function getWordChild(element: Element | undefined, localName: string): Element | undefined {
+  return Array.from(element?.children ?? []).find(
+    (child) => child.namespaceURI === WORD_NAMESPACE && child.localName === localName,
+  );
+}
+
+function getRunFontSize(runProperties: Element | undefined): number | undefined {
+  const size = getWordChild(runProperties, 'sz');
+  return getWordAttribute(size, 'val');
+}
+
+function getStyleFontSizes(styles: XMLDocument | undefined): Map<string, {
+  basedOn?: string;
+  fontSize?: number;
+}> {
+  const result = new Map<string, { basedOn?: string; fontSize?: number }>();
+  for (const style of Array.from(
+    styles?.getElementsByTagNameNS(WORD_NAMESPACE, 'style') ?? [],
+  )) {
+    const styleId = style.getAttributeNS(WORD_NAMESPACE, 'styleId');
+    if (!styleId) continue;
+    const basedOn =
+      getWordChild(style, 'basedOn')?.getAttributeNS(WORD_NAMESPACE, 'val') ??
+      undefined;
+    const fontSize = getRunFontSize(getWordChild(style, 'rPr'));
+    result.set(styleId, { basedOn, fontSize });
+  }
+  return result;
+}
+
+function getParagraphFontSize(
+  paragraph: Element,
+  styles: Map<string, { basedOn?: string; fontSize?: number }>,
+): number | undefined {
+  const runSizes = Array.from(
+    paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 'r'),
+  )
+    .map((run) => getRunFontSize(getWordChild(run, 'rPr')))
+    .filter((size): size is number => size !== undefined);
+  if (runSizes.length > 0) {
+    return runSizes.every((size) => size === runSizes[0]) ? runSizes[0] : undefined;
+  }
+
+  const paragraphProperties = getWordChild(paragraph, 'pPr');
+  const paragraphRunSize = getRunFontSize(
+    getWordChild(paragraphProperties, 'rPr'),
+  );
+  if (paragraphRunSize !== undefined) return paragraphRunSize;
+
+  let styleId = getWordChild(paragraphProperties, 'pStyle')?.getAttributeNS(
+    WORD_NAMESPACE,
+    'val',
+  );
+  const seen = new Set<string>();
+  while (styleId && !seen.has(styleId)) {
+    seen.add(styleId);
+    const style = styles.get(styleId);
+    if (style?.fontSize !== undefined) return style.fontSize;
+    styleId = style?.basedOn;
+  }
+  return undefined;
+}
+
+function normalizeDocumentText(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+export function documentHasTableOfContents(html: string): boolean {
+  if (typeof DOMParser === 'undefined') return false;
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  if (body.querySelector('[class*="toc" i], [id*="toc" i]')) return true;
+
+  const blocks = Array.from(body.children).slice(0, 20);
+  for (let index = 0; index < blocks.length; index += 1) {
+    const title = normalizeDocumentText(blocks[index].textContent);
+    if (/^(table of contents?|toc)$/.test(title)) return true;
+    if (title !== 'contents') continue;
+    const entries = blocks.slice(index + 1, index + 12).filter((block) => {
+      const text = normalizeDocumentText(block.textContent);
+      return (
+        block.querySelector('a') !== null ||
+        /(?:\.{2,}|…+)\s*\d+$/.test(text) ||
+        /\s\d+$/.test(text)
+      );
+    });
+    const list = blocks.slice(index + 1, index + 4).find(
+      (block) => block.matches('ol,ul') && block.children.length > 1,
+    );
+    if (entries.length >= 2 || list) return true;
+  }
+  return false;
+}
+
+function applyWordHeadingFontSizes(
+  wordDocument: XMLDocument,
+  styles: XMLDocument | undefined,
+  htmlBody: HTMLElement,
+): void {
+  const styleSizes = getStyleFontSizes(styles);
+  const sizesByText = new Map<string, number[]>();
+  for (const paragraph of Array.from(
+    wordDocument.getElementsByTagNameNS(WORD_NAMESPACE, 'p'),
+  )) {
+    const text = normalizeDocumentText(
+      Array.from(paragraph.getElementsByTagNameNS(WORD_NAMESPACE, 't'))
+        .map((item) => item.textContent ?? '')
+        .join(''),
+    );
+    const fontSize = getParagraphFontSize(paragraph, styleSizes);
+    if (!text || fontSize === undefined) continue;
+    const sizes = sizesByText.get(text) ?? [];
+    sizes.push(fontSize);
+    sizesByText.set(text, sizes);
+  }
+
+  for (const heading of Array.from(htmlBody.querySelectorAll('h1,h2,h3,h4,h5,h6'))) {
+    const text = normalizeDocumentText(heading.textContent);
+    const size = sizesByText.get(text)?.shift();
+    if (size !== undefined) {
+      const sizedText = htmlBody.ownerDocument.createElement('span');
+      sizedText.style.fontSize = `${size / 2}pt`;
+      while (heading.firstChild) sizedText.appendChild(heading.firstChild);
+      heading.appendChild(sizedText);
+    }
+  }
 }
 
 function createPageBreakRun(document: XMLDocument): Element {
@@ -227,6 +355,10 @@ export async function importDocxForEditing(file: File): Promise<{
   const document = parseXml(await documentPart.async('string'), 'Word document XML');
   const sections = Array.from(document.getElementsByTagNameNS(WORD_NAMESPACE, 'sectPr'));
   const pageSettings = getImportedPageSettings(document);
+  const stylesPart = zip.file(STYLES_XML_PATH);
+  const styles = stylesPart
+    ? parseXml(await stylesPart.async('string'), 'Word styles')
+    : undefined;
   markImportedPageBreaks(document);
   zip.file(DOCUMENT_XML_PATH, new XMLSerializer().serializeToString(document));
   const mammoth = await import('mammoth');
@@ -234,6 +366,7 @@ export async function importDocxForEditing(file: File): Promise<{
     arrayBuffer: await zip.generateAsync({ type: 'arraybuffer' }),
   });
   const parsedHtml = new DOMParser().parseFromString(result.value, 'text/html');
+  applyWordHeadingFontSizes(document, styles, parsedHtml.body);
   for (const paragraph of Array.from(parsedHtml.body.querySelectorAll('p'))) {
     if (paragraph.textContent?.trim() !== PAGE_BREAK_MARKER) continue;
     const pageBreak = parsedHtml.createElement('div');
@@ -286,6 +419,9 @@ export function createDocumentHtmlWithContents(
   const parsed = new DOMParser().parseFromString(html, 'text/html');
   for (const pageBreak of Array.from(parsed.body.querySelectorAll('[data-page-break]'))) {
     pageBreak.textContent = includeWordMarkers ? PAGE_BREAK_MARKER : '';
+  }
+  if (documentHasTableOfContents(parsed.body.innerHTML)) {
+    return { html: parsed.body.innerHTML, headings: [] };
   }
   const allHeadings = Array.from(parsed.body.querySelectorAll('h1,h2,h3,h4,h5,h6'))
     .map((heading, index) => {

@@ -8,7 +8,7 @@ A calm academic workspace for **university students in Sierra Leone** — not a 
 **Source:** [github.com/Dumbuya1475/verve](https://github.com/Dumbuya1475/verve)  
 Clone: `https://github.com/Dumbuya1475/verve.git`
 
-Students fill in an assignment cover page (Individual or Group), import and edit an existing Word document, and export the cover and document together or separately. The cover remains edited through its existing form. Imported documents are processed locally. The editor preserves page size, margins, and page breaks, with controls to adjust them; complex Word formatting and multi-section layouts may still change. The original file remains available unchanged.
+Students fill in an assignment cover page (Individual or Group), import a Word document to preview it with the cover, and export the cover and assignment together or separately. During beta, document editing is limited to the configured administrator. Imported documents are processed locally, and combined Word exports preserve the original assignment content.
 
 The public name in the UI is **Verve**. CommitCraft is the project name used in design and contributor docs.
 
@@ -16,8 +16,9 @@ The public name in the UI is **Verve**. CommitCraft is the project name used in 
 
 - Build Individual and Group assignment cover pages
 - Preview and export cover pages as PDF or Word, or use one Export & Share menu for all formats
-- Import and edit Word (.docx) content, including text, formatting, line height, images, tables, page size, margins, and page breaks
-- Generate a table of contents from document headings, choose included heading levels, and navigate with the editor outline; Word exports include the contents and refresh page references
+- Import and preview Word (.docx) content alongside the cover page; document editing is available only to `ADMIN_UID` during beta
+- Preview variable-height pages capped at A4, preserve imported heading sizes, and avoid generating a duplicate table of contents
+- Generate a table of contents from headings when the document does not already have one; Word exports refresh page references
 - Export an imported assignment together with the cover page as PDF or editable Word (.docx); the cover is inserted as an image
 - Share Verve with classmates after exporting, and answer a short survey after your fourth export
 - Sign up and sign in with **Firebase Auth** (email/password, plus Google)

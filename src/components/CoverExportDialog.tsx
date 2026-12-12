@@ -14,6 +14,7 @@ type ExportFormat = 'pdf' | 'word';
 type CoverExportDialogProps = {
   hasImportedDocument: boolean;
   exporting: ExportFormat | null;
+  exportStage: 'creating' | 'recording' | null;
   error: string | null;
   notice: string | null;
   filename: string;
@@ -28,6 +29,7 @@ const optionClass =
 export function CoverExportDialog({
   hasImportedDocument,
   exporting,
+  exportStage,
   error,
   notice,
   filename,
@@ -77,16 +79,16 @@ export function CoverExportDialog({
       >
         <header className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-primary">Export &amp; Share</p>
+            {/* <p className="text-sm font-semibold text-primary">Export &amp; Share</p> */}
             <h2
               id="cover-export-dialog-title"
               className="mt-1 text-2xl font-semibold text-foreground"
             >
               Choose Export Option
             </h2>
-            <p className="mt-2 text-sm text-secondary">
+            {/* <p className="mt-2 text-sm text-secondary">
               Choose the file you want to create or share.
-            </p>
+            </p> */}
           </div>
           <button
             aria-label="Close export options"
@@ -99,11 +101,24 @@ export function CoverExportDialog({
           </button>
         </header>
 
+  <label className="mt-5 block text-sm font-medium text-foreground" htmlFor="cover-export-filename">
+          File name <span className="font-normal text-secondary">(optional)</span>
+          <input
+            id="cover-export-filename"
+            className="mt-1.5 w-full rounded-control border border-outline-variant/50 bg-surface px-3 py-2 text-foreground focus-ring"
+            disabled={Boolean(exporting)}
+            onChange={(event) => onFilenameChange(event.target.value)}
+            placeholder="Use the assignment title"
+            type="text"
+            value={filename}
+          />
+        </label>
+        
         <section className="mt-5">
           <h3 className="text-sm font-semibold text-foreground">Cover Page Only</h3>
-          <p className="mt-1 text-xs text-secondary">
+          {/* <p className="mt-1 text-xs text-secondary">
             Export the cover page by itself.
-          </p>
+          </p> */}
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <button
               className={optionClass}
@@ -132,9 +147,9 @@ export function CoverExportDialog({
           </h3>
           {hasImportedDocument ? (
             <>
-              <p className="mt-1 text-xs text-secondary">
+              {/* <p className="mt-1 text-xs text-secondary">
                 The cover page is added as an image. Assignment content remains editable in Word.
-              </p>
+              </p> */}
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <button
                   className={optionClass}
@@ -163,25 +178,12 @@ export function CoverExportDialog({
           )}
         </section>
 
-        <label className="mt-5 block text-sm font-medium text-foreground" htmlFor="cover-export-filename">
-          File name <span className="font-normal text-secondary">(optional)</span>
-          <input
-            id="cover-export-filename"
-            className="mt-1.5 w-full rounded-control border border-outline-variant/50 bg-surface px-3 py-2 text-foreground focus-ring"
-            disabled={Boolean(exporting)}
-            onChange={(event) => onFilenameChange(event.target.value)}
-            placeholder="Use the assignment title"
-            type="text"
-            value={filename}
-          />
-        </label>
-
         <section className="mt-5 border-t border-outline-variant/30 pt-5">
           <h3 className="text-sm font-semibold text-foreground">Share your document</h3>
-          <p className="mt-1 text-xs text-secondary">
+          {/* <p className="mt-1 text-xs text-secondary">
             Your device will show the sharing apps it supports. If file sharing is unavailable,
             Verve downloads the selected file instead.
-          </p>
+          </p> */}
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <label className="min-w-36 flex-1 text-sm font-medium text-foreground">
               File type
@@ -210,7 +212,9 @@ export function CoverExportDialog({
         {exporting ? (
           <p className="mt-4 flex items-center gap-2 text-sm font-medium text-primary" role="status">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-r-transparent" />
-            Creating your {exporting === 'pdf' ? 'PDF' : 'Word'} file…
+            {exportStage === 'recording'
+              ? 'Your file is ready. Finishing export…'
+              : `Creating your ${exporting === 'pdf' ? 'PDF' : 'Word'} file…`}
           </p>
         ) : null}
         {status ? <p className="mt-4 text-sm text-secondary" role="status">{status}</p> : null}

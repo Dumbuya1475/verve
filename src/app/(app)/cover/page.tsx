@@ -138,6 +138,9 @@ export default function CoverPage() {
     { name: "John Doe", id: "123456" },
   ]);
   const [exporting, setExporting] = useState<"pdf" | "word" | null>(null);
+  const [exportStage, setExportStage] = useState<"creating" | "recording" | null>(
+    null,
+  );
   const [filename, setFilename] = useState("");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -145,6 +148,7 @@ export default function CoverPage() {
   const [importedDocumentHtml, setImportedDocumentHtml] = useState("");
   const [importedDocumentHeadingPages, setImportedDocumentHeadingPages] =
     useState<number[]>([]);
+  const [hasEditedImportedDocument, setHasEditedImportedDocument] = useState(false);
   const [importedDocumentPageSettings, setImportedDocumentPageSettings] =
     useState<ImportedDocumentPageSettings>(DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS);
   const [importedDocumentTocDepth, setImportedDocumentTocDepth] = useState(3);
@@ -154,13 +158,29 @@ export default function CoverPage() {
   const [offlineToolsError, setOfflineToolsError] = useState<string | null>(null);
   const [documentEditorKey, setDocumentEditorKey] = useState(0);
   const [documentEditorOpen, setDocumentEditorOpen] = useState(false);
+  const [documentEditorEditable, setDocumentEditorEditable] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [showSurvey, setShowSurvey] = useState(false);
-  const [canPrint, setCanPrint] = useState(false);
+  const [accountPermissions, setAccountPermissions] = useState<{
+    uid: string;
+    canPrint: boolean;
+    canEditImportedDocument: boolean;
+  } | null>(null);
+  const canPrint = Boolean(
+    user?.uid &&
+      accountPermissions?.uid === user.uid &&
+      accountPermissions.canPrint,
+  );
+  const canEditImportedDocument = Boolean(
+    user?.uid &&
+      accountPermissions?.uid === user.uid &&
+      accountPermissions.canEditImportedDocument,
+  );
   const cloudReadyUserId = useRef<string | null>(null);
   const hasLocalDraftRef = useRef(false);
   const currentDraftRef = useRef({ type, formData, groupMembers });
+  const importedDocumentInputRef = useRef<HTMLInputElement>(null);
   const handleImportedDocumentHeadingPages = useCallback((pages: number[]) => {
     setImportedDocumentHeadingPages((current) =>
       current.length === pages.length &&
@@ -255,14 +275,23 @@ export default function CoverPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setCanPrint(false);
     if (!user?.uid) return () => { cancelled = true; };
 
+    const uid = user.uid;
     void fetch('/api/auth/permissions', { cache: 'no-store' })
       .then(async (response) => {
         if (!response.ok) return;
-        const result = (await response.json()) as { canPrint?: boolean };
-        if (!cancelled) setCanPrint(result.canPrint === true);
+        const result = (await response.json()) as {
+          canPrint?: boolean;
+          canEditImportedDocument?: boolean;
+        };
+        if (!cancelled) {
+          setAccountPermissions({
+            uid,
+            canPrint: result.canPrint === true,
+            canEditImportedDocument: result.canEditImportedDocument === true,
+          });
+        }
       })
       .catch((error: unknown) => {
         console.error('Could not load print permissions', error);
@@ -464,7 +493,9 @@ export default function CoverPage() {
     if (!file) return;
 
     if (!file.name.toLowerCase().endsWith(".docx")) {
-      setExportError("Choose a Word document (.docx) to import.");
+      setExportError(
+        "Verve can import .docx files only. If your file ends in .doc, open it in Word and save a copy as .docx first.",
+      );
       input.value = "";
       return;
     }
@@ -488,10 +519,12 @@ export default function CoverPage() {
       setImportedDocument(file);
       setImportedDocumentHtml(result.html);
       setImportedDocumentHeadingPages([]);
+      setHasEditedImportedDocument(false);
       setImportedDocumentPageSettings(result.pageSettings);
       setImportedDocumentTocDepth(3);
       setImportedDocumentWarnings(result.warnings);
       setDocumentEditorKey((key) => key + 1);
+      setDocumentEditorEditable(false);
       setDocumentEditorOpen(true);
     } catch (error) {
       console.error("Could not import Word document", error);
@@ -506,10 +539,12 @@ export default function CoverPage() {
     setImportedDocument(null);
     setImportedDocumentHtml("");
     setImportedDocumentHeadingPages([]);
+    setHasEditedImportedDocument(false);
     setImportedDocumentPageSettings(DEFAULT_IMPORTED_DOCUMENT_PAGE_SETTINGS);
     setImportedDocumentTocDepth(3);
     setImportedDocumentWarnings(false);
     setDocumentEditorOpen(false);
+    setDocumentEditorEditable(false);
     setDocumentEditorKey((key) => key + 1);
   };
 
@@ -554,6 +589,7 @@ export default function CoverPage() {
     const format = kind.endsWith("-word") ? "word" : "pdf";
     const exportKind = "cover";
     setExporting(format);
+    setExportStage("creating");
     let guestReservationId: string | null = null;
     let fileToShare: File | null = null;
     if (!user) {
@@ -577,6 +613,7 @@ export default function CoverPage() {
             : "Could not verify your free export.";
         setExportError(message);
         setExporting(null);
+        setExportStage(null);
         return false;
       }
     }
@@ -616,7 +653,9 @@ export default function CoverPage() {
           type,
           formData,
           groupMembers,
+          documentFile: importedDocument,
           documentHtml: importedDocumentHtml,
+          preserveOriginalDocument: !canEditImportedDocument || !hasEditedImportedDocument,
           documentTitle: importedDocument.name.replace(/\.docx$/i, ""),
           pageSettings: importedDocumentPageSettings,
           tocDepth: importedDocumentTocDepth,
@@ -638,13 +677,19 @@ export default function CoverPage() {
             console.error("Native file sharing failed; downloading the file instead", error);
             await downloadExportFile(fileToShare);
             setExportNotice(
-              "Native file sharing is unavailable here, so the file was downloaded instead.",
+              fileToShare.type ===
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                ? "This device cannot share Word files directly from Verve. The .docx was downloaded; attach it to your message from Downloads."
+                : "Native file sharing is unavailable here, so the file was downloaded instead.",
             );
           }
         } else {
           await downloadExportFile(fileToShare);
           setExportNotice(
-            "Native file sharing is unavailable here, so the file was downloaded instead.",
+            fileToShare.type ===
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              ? "This device cannot share Word files directly from Verve. The .docx was downloaded; attach it to your message from Downloads."
+              : "Native file sharing is unavailable here, so the file was downloaded instead.",
           );
         }
       }
@@ -666,6 +711,7 @@ export default function CoverPage() {
         error.name === "AbortError"
       ) {
         setExporting(null);
+        setExportStage(null);
         return false;
       }
       const offline = typeof navigator !== "undefined" && !navigator.onLine;
@@ -681,9 +727,11 @@ export default function CoverPage() {
               : "Could not create the Word file. Check the preview and try again.",
       );
       setExporting(null);
+      setExportStage(null);
       return false;
     }
 
+    setExportStage("recording");
     void trackExportCompleted(exportKind, format, Boolean(user));
 
     let shouldShowSurvey = false;
@@ -699,10 +747,13 @@ export default function CoverPage() {
         );
       }
     } else {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15_000);
       try {
         const response = await fetch("/api/exports/record", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
             kind: exportKind,
             format,
@@ -734,13 +785,18 @@ export default function CoverPage() {
       } catch (error) {
         console.error("Export tracking failed", error);
         setExportError(
-          navigator.onLine
+          error instanceof Error && error.name === "AbortError"
+            ? "Your file was created, but recording the export took too long. You can close this dialog and try again later."
+            : navigator.onLine
             ? "Your file was created, but the app server could not be reached to record usage. Check your connection and try again when the app is available."
             : "Your file was created locally, but its usage could not be recorded while offline.",
         );
+      } finally {
+        window.clearTimeout(timeout);
       }
     }
     setExporting(null);
+    setExportStage(null);
     setShowSurvey(shouldShowSurvey);
     return true;
   };
@@ -776,6 +832,17 @@ export default function CoverPage() {
         <Icon name="share" className="text-[18px]" />
         Export &amp; Share
       </button>
+      <button
+        type="button"
+        onClick={() => importedDocumentInputRef.current?.click()}
+        disabled={importingDocument || exporting !== null}
+        className="bg-surface-strong text-foreground border border-outline-variant/30 px-3 py-2 rounded-control text-sm font-bold flex items-center gap-2 hover:bg-surface active:scale-95 transition-all shadow-soft disabled:opacity-60 focus-ring"
+        aria-label={importingDocument ? "Opening Word document" : "Import a Word document"}
+        title={importingDocument ? "Opening Word document" : "Import a Word document"}
+      >
+        <Icon name="upload_file" className="text-[18px]" />
+        {importingDocument ? "Opening…" : "Import"}
+      </button>
     </div>
   );
 
@@ -786,6 +853,15 @@ export default function CoverPage() {
         formData={formData}
         groupMembers={groupMembers}
       />
+      <input
+        ref={importedDocumentInputRef}
+        className="hidden"
+        type="file"
+        accept=".doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        disabled={importingDocument || exporting !== null}
+        onChange={(event) => void importDocument(event)}
+        aria-label="Choose a Word document to import"
+      />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -795,7 +871,7 @@ export default function CoverPage() {
             <WhatsNewModal autoOpen={false} />
           </div>
           <p className="mt-1 text-secondary text-sm sm:text-base">
-                Fill in your details, then export the cover alone or combine it with an existing Word document.
+            Create your cover page below. Export it on its own or include it with an imported Word document.
           </p>
           {user ? (
             <div
@@ -820,7 +896,7 @@ export default function CoverPage() {
                   </button>
                 </>
               ) : (
-                "Your cover is saved on this device."
+                "Your cover is saved on this device. It has not synced to your account yet."
               )}
             </div>
           ) : isClient ? (
@@ -896,6 +972,65 @@ export default function CoverPage() {
 
       <div className="lg:hidden mb-4">{exportButtons}</div>
 
+      {importedDocument ? (
+        <div className="mb-4 flex flex-col gap-3 rounded-container border border-outline-variant/30 bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-secondary">Imported Word document</p>
+            <p className="truncate text-sm font-semibold text-foreground" title={importedDocument.name}>
+              {importedDocument.name}
+            </p>
+            {importingDocument ? (
+              <p className="text-xs text-secondary" role="status" aria-live="polite">
+                Opening document…
+              </p>
+            ) : null}
+            {importedDocumentWarnings ? (
+              <p className="text-xs text-secondary" role="status">
+                Some formatting may differ in the preview.
+              </p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-control border border-outline-variant/50 px-3 py-2 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
+              onClick={() => {
+                setDocumentEditorEditable(false);
+                setDocumentEditorOpen(true);
+              }}
+            >
+              Preview with cover
+            </button>
+            {canEditImportedDocument ? (
+              <button
+                type="button"
+                className="rounded-control border border-outline-variant/50 px-3 py-2 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
+                onClick={() => {
+                  setDocumentEditorEditable(true);
+                  setDocumentEditorOpen(true);
+                }}
+              >
+                Edit
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="rounded-control px-3 py-2 text-sm font-semibold text-secondary hover:bg-surface-strong focus-ring"
+              onClick={() => downloadImportedDocx(importedDocument)}
+            >
+              Download original
+            </button>
+            <button
+              type="button"
+              className="rounded-control px-3 py-2 text-sm font-semibold text-secondary hover:bg-surface-strong focus-ring"
+              onClick={clearImportedDocument}
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:min-h-0">
         <section
           className={`w-full min-w-0 lg:w-5/12 flex-col gap-6 ${
@@ -931,78 +1066,6 @@ export default function CoverPage() {
             className="flex flex-col gap-4"
             onSubmit={(e) => e.preventDefault()}
           >
-            <section className="rounded-container border border-outline-variant/30 bg-surface p-4">
-              <h2 className="text-sm font-semibold text-foreground">
-                Import an existing Word document
-              </h2>
-              <p className="mt-1 text-sm text-secondary">
-                Import a .docx file to edit its text, formatting, images, and tables. The cover
-                stays in the cover form above. Your document is processed on this device and is not uploaded.
-              </p>
-              <label
-                className="mt-3 block text-sm font-medium text-secondary"
-                htmlFor="imported-document"
-              >
-                Word document (.docx, up to 25 MB)
-              </label>
-              <input
-                id="imported-document"
-                className={`${inputClass} mt-1`}
-                type="file"
-                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                disabled={importingDocument || exporting !== null}
-                onChange={(event) => void importDocument(event)}
-              />
-              {importingDocument ? (
-                <p className="mt-3 text-sm text-secondary" role="status" aria-live="polite">
-                  Opening your Word document…
-                </p>
-              ) : null}
-              {importedDocument ? (
-                <div className="mt-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-strong p-3">
-                    <p className="min-w-0 break-all text-sm font-medium text-foreground">
-                      {importedDocument.name}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
-                        onClick={() => downloadImportedDocx(importedDocument)}
-                      >
-                        Download original
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-control px-3 py-1.5 text-sm font-semibold text-secondary hover:bg-surface focus-ring"
-                        onClick={clearImportedDocument}
-                      >
-                        Remove document
-                      </button>
-                    </div>
-                  </div>
-                  <p className="text-xs text-secondary">
-                    The original stays unchanged. Some fonts, headers, footers, and page layouts may
-                    change in the editor; download the original for an exact copy.
-                  </p>
-                  {importedDocumentWarnings ? (
-                    <p className="text-sm text-secondary" role="status">
-                      Some formatting in this file may not be editable in Verve.
-                    </p>
-                  ) : null}
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className="rounded-control border border-outline-variant/50 px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
-                      onClick={() => setDocumentEditorOpen(true)}
-                    >
-                      Open document editor
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </section>
-
             <div className="flex flex-col gap-1">
               <label
                 className="text-sm font-medium text-secondary"
@@ -1291,6 +1354,7 @@ export default function CoverPage() {
               </div>
             </div>
           )}
+
         </section>
 
         <section
@@ -1350,6 +1414,7 @@ export default function CoverPage() {
         <CoverExportDialog
           hasImportedDocument={Boolean(importedDocument && importedDocumentHtml)}
           exporting={exporting}
+          exportStage={exportStage}
           error={exportError}
           notice={exportNotice}
           filename={filename}
@@ -1372,13 +1437,24 @@ export default function CoverPage() {
                   id="imported-document-editor-title"
                   className="text-xl font-semibold text-foreground sm:text-2xl"
                 >
-                  Edit imported document
+                  {documentEditorEditable && canEditImportedDocument
+                    ? "Edit imported document"
+                    : "Preview assignment with cover"}
                 </h2>
                 <p className="mt-1 break-all text-sm text-secondary">
                   {importedDocument.name} · Cover page details are edited separately on the cover form.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
+                {canEditImportedDocument && !documentEditorEditable ? (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-2 rounded-control border border-outline-variant/50 px-4 py-2 text-sm font-semibold text-foreground hover:bg-surface-strong focus-ring"
+                    onClick={() => setDocumentEditorEditable(true)}
+                  >
+                    Edit assignment
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="inline-flex items-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 focus-ring"
@@ -1416,7 +1492,7 @@ export default function CoverPage() {
             ) : null} */}
             {offlineToolsReady ? (
               <p className="text-xs text-secondary" role="status">
-                Document editing and PDF export tools are cached for offline use on this device.
+                Document preview and export tools are cached for offline use on this device.
               </p>
             ) : offlineToolsError ? (
               <p className="text-xs text-error" role="status">
@@ -1427,15 +1503,35 @@ export default function CoverPage() {
                 Preparing document tools for offline use…
               </p>
             )}
+            <section className="mx-auto w-full max-w-3xl rounded-container bg-surface p-3 sm:p-5">
+              <h3 className="mb-3 text-sm font-semibold text-foreground">
+                Cover page preview
+              </h3>
+              <CoverPreview
+                type={type}
+                formData={formData}
+                groupMembers={groupMembers}
+              />
+            </section>
             <ImportedDocumentEditor
               key={documentEditorKey}
               initialHtml={importedDocumentHtml}
               initialPageSettings={importedDocumentPageSettings}
               initialTocDepth={importedDocumentTocDepth}
-              onChange={setImportedDocumentHtml}
+              readOnly={!canEditImportedDocument || !documentEditorEditable}
+              onChange={(html) => {
+                setImportedDocumentHtml(html);
+                setHasEditedImportedDocument(true);
+              }}
               onHeadingPageNumbersChange={handleImportedDocumentHeadingPages}
-              onPageSettingsChange={setImportedDocumentPageSettings}
-              onTocDepthChange={setImportedDocumentTocDepth}
+              onPageSettingsChange={(settings) => {
+                setImportedDocumentPageSettings(settings);
+                setHasEditedImportedDocument(true);
+              }}
+              onTocDepthChange={(depth) => {
+                setImportedDocumentTocDepth(depth);
+                setHasEditedImportedDocument(true);
+              }}
               onError={(message) => setExportError(message || null)}
             />
           </div>

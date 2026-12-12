@@ -18,12 +18,16 @@ import Underline from '@tiptap/extension-underline';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Icon } from '@/components/Icon';
-import type { ImportedDocumentPageSettings } from '@/lib/cover/importedDocument';
+import {
+  documentHasTableOfContents,
+  type ImportedDocumentPageSettings,
+} from '@/lib/cover/importedDocument';
 
 type ImportedDocumentEditorProps = {
   initialHtml: string;
   initialPageSettings: ImportedDocumentPageSettings;
   initialTocDepth: number;
+  readOnly?: boolean;
   onChange: (html: string) => void;
   onHeadingPageNumbersChange: (pageNumbers: number[]) => void;
   onPageSettingsChange: (settings: ImportedDocumentPageSettings) => void;
@@ -35,6 +39,11 @@ type DocumentHeading = {
   text: string;
   level: number;
   position: number;
+};
+
+type DocumentPageLayout = {
+  top: number;
+  height: number;
 };
 
 const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024;
@@ -186,6 +195,7 @@ export function ImportedDocumentEditor({
   initialHtml,
   initialPageSettings,
   initialTocDepth,
+  readOnly = false,
   onChange,
   onHeadingPageNumbersChange,
   onPageSettingsChange,
@@ -195,11 +205,15 @@ export function ImportedDocumentEditor({
   const [imageInputKey, setImageInputKey] = useState(0);
   const [headings, setHeadings] = useState<DocumentHeading[]>([]);
   const [headingPages, setHeadingPages] = useState<Record<number, number>>({});
+  const [pageLayouts, setPageLayouts] = useState<DocumentPageLayout[]>([]);
+  const [canvasWidth, setCanvasWidth] = useState(0);
   const [activeHeadingLevel, setActiveHeadingLevel] = useState(0);
   const [activeLineHeight, setActiveLineHeight] = useState('');
   const paperRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const pageSettings = initialPageSettings;
   const tocDepth = initialTocDepth;
+  const [hasExistingToc] = useState(() => documentHasTableOfContents(initialHtml));
   const visibleHeadings = headings.filter((heading) => heading.level <= tocDepth);
   const updateHeadingLevel = (currentEditor: Editor) => {
     setActiveHeadingLevel(
@@ -230,11 +244,14 @@ export function ImportedDocumentEditor({
       PageBreak,
     ],
     content: initialHtml,
+    editable: !readOnly,
     immediatelyRender: false,
     editorProps: {
       attributes: {
         class: 'imported-document-prosemirror focus:outline-none',
-        'aria-label': 'Edit imported assignment document',
+        'aria-label': readOnly
+          ? 'Preview imported assignment document'
+          : 'Edit imported assignment document',
       },
     },
     onCreate: ({ editor: currentEditor }) => {
@@ -379,18 +396,22 @@ export function ImportedDocumentEditor({
   );
   const pageWidthPx = pageSettings.width / 15;
   const pageHeightPx = pageSettings.height / 15;
-  const pageStridePx = pageHeightPx + PAGE_GAP_PX;
+  const pageRenderScale =
+    canvasWidth > 0 ? Math.min(1, canvasWidth / pageWidthPx) : 1;
+  const visiblePageLayouts =
+    pageLayouts.length > 0 ? pageLayouts : [{ top: 0, height: pageHeightPx }];
+  const lastPageLayout = visiblePageLayouts[visiblePageLayouts.length - 1];
   const pageStyle: CSSProperties = {
     width: `${pageWidthPx}px`,
     maxWidth: '100%',
-    minHeight: `${pageHeightPx}px`,
+    height: `${lastPageLayout.top + lastPageLayout.height}px`,
     boxSizing: 'border-box',
     paddingTop: `${pageSettings.margins.top / 15}px`,
-    paddingRight: `${pageSettings.margins.right / 15}px`,
+    paddingRight: `${(pageSettings.margins.right / 15) * pageRenderScale}px`,
     paddingBottom: `${pageSettings.margins.bottom / 15}px`,
-    paddingLeft: `${pageSettings.margins.left / 15}px`,
-    backgroundColor: 'var(--surface)',
-    backgroundImage: `repeating-linear-gradient(to bottom, var(--surface-strong) 0px, var(--surface-strong) ${pageHeightPx}px, var(--surface) ${pageHeightPx}px, var(--surface) ${pageStridePx}px)`,
+    paddingLeft: `${(pageSettings.margins.left / 15) * pageRenderScale}px`,
+    backgroundColor: 'var(--outline-variant)',
+    position: 'relative',
   };
 
   const paginateDocument = useCallback(() => {
@@ -430,27 +451,37 @@ export function ImportedDocumentEditor({
     const paperTop = paper.getBoundingClientRect().top;
     const topMargin = pageSettings.margins.top / 15;
     const bottomMargin = pageSettings.margins.bottom / 15;
-    const lastContentsBlock = contentsBlocks[contentsBlocks.length - 1];
-    const contentsEnd = lastContentsBlock
-      ? lastContentsBlock.getBoundingClientRect().bottom - paperTop
-      : 0;
-    const firstBodyPage =
-      contentsBlocks.length > 0
-        ? Math.floor(contentsEnd / pageStridePx) + 1
-        : null;
+    const pages: DocumentPageLayout[] = [];
+    let pageTop = 0;
+    let pageContentBottom = topMargin;
+    const getCurrentPageHeight = () =>
+      Math.ceil(
+        Math.min(
+          pageHeightPx,
+          Math.max(
+            topMargin + bottomMargin,
+            pageContentBottom - pageTop + bottomMargin,
+          ),
+        ),
+      );
 
     blocks.forEach((block, index) => {
-      const currentTop = block.getBoundingClientRect().top - paperTop;
+      if (contentsBlocks.length > 0 && index === contentsBlocks.length) {
+        const pageHeight = getCurrentPageHeight();
+        pages.push({ top: pageTop, height: pageHeight });
+        pageTop += pageHeight + PAGE_GAP_PX;
+        pageContentBottom = pageTop + topMargin;
+      }
+
+      let currentTop = block.getBoundingClientRect().top - paperTop;
       const height = block.getBoundingClientRect().height;
-      const pageIndex = Math.max(0, Math.floor(currentTop / pageStridePx));
-      const pageTop = pageIndex * pageStridePx;
       const contentTop = pageTop + topMargin;
-      const contentBottom = pageTop + pageHeightPx - bottomMargin;
       const isPageBreak = block.matches('.imported-document-page-break');
-      let nextTop = currentTop;
 
       if (isPageBreak) {
-        const nextPageTop = (pageIndex + 1) * pageStridePx + topMargin;
+        const pageHeight = getCurrentPageHeight();
+        pages.push({ top: pageTop, height: pageHeight });
+        const nextPageTop = pageTop + pageHeight + PAGE_GAP_PX;
         const nextBlock = blocks[index + 1];
         const nextBlockMarginTop = nextBlock
           ? Number.parseFloat(window.getComputedStyle(nextBlock).marginTop) || 0
@@ -460,40 +491,59 @@ export function ImportedDocumentEditor({
           nextPageTop - currentTop - nextBlockMarginTop,
         )}px`;
         block.dataset.verveAutoPageBreakHeight = 'true';
+        pageTop = nextPageTop;
+        pageContentBottom = pageTop + topMargin;
         return;
       }
 
-      if (
-        index === contentsBlocks.length &&
-        firstBodyPage !== null &&
-        pageIndex < firstBodyPage
-      ) {
-        nextTop = firstBodyPage * pageStridePx + topMargin;
-      } else if (currentTop < contentTop) {
-        nextTop = contentTop;
+      if (currentTop < contentTop) {
+        const baseMargin =
+          Number.parseFloat(window.getComputedStyle(block).marginTop) || 0;
+        block.style.marginTop = `${baseMargin + contentTop - currentTop}px`;
+        block.dataset.verveAutoPageGap = 'true';
+        currentTop = block.getBoundingClientRect().top - paperTop;
       } else if (
-        currentTop + height > contentBottom &&
+        currentTop + height > pageTop + pageHeightPx - bottomMargin &&
         (height <= pageHeightPx - topMargin - bottomMargin ||
           currentTop > contentTop)
       ) {
-        nextTop = (pageIndex + 1) * pageStridePx + topMargin;
-      }
-
-      const extraGap = nextTop - currentTop;
-      if (extraGap > 0) {
+        pages.push({ top: pageTop, height: pageHeightPx });
+        pageTop += pageHeightPx + PAGE_GAP_PX;
+        const nextTop = pageTop + topMargin;
         const baseMargin =
           Number.parseFloat(window.getComputedStyle(block).marginTop) || 0;
-        block.style.marginTop = `${baseMargin + extraGap}px`;
+        block.style.marginTop = `${baseMargin + nextTop - currentTop}px`;
         block.dataset.verveAutoPageGap = 'true';
+        currentTop = block.getBoundingClientRect().top - paperTop;
       }
+
+      pageContentBottom = Math.max(pageContentBottom, currentTop + height);
     });
+
+    if (pages.length === 0 || pageContentBottom > pageTop) {
+      pages.push({ top: pageTop, height: getCurrentPageHeight() });
+    }
+    setPageLayouts((current) =>
+      current.length === pages.length &&
+      current.every(
+        (page, index) =>
+          page.top === pages[index].top &&
+          page.height === pages[index].height,
+      )
+        ? current
+        : pages,
+    );
 
     const updatedPageNumbers: Record<number, number> = {};
     for (const heading of headings) {
       try {
         const headingTop = editor.view.coordsAtPos(heading.position).top - paperTop;
-        updatedPageNumbers[heading.position] =
-          Math.max(0, Math.floor(headingTop / pageStridePx)) + 1;
+        const pageIndex = pages.findIndex(
+          (page, index) =>
+            headingTop >= page.top &&
+            (index === pages.length - 1 || headingTop < pages[index + 1].top),
+        );
+        updatedPageNumbers[heading.position] = Math.max(0, pageIndex + 1);
       } catch {
         continue;
       }
@@ -518,7 +568,6 @@ export function ImportedDocumentEditor({
     pageHeightPx,
     pageSettings.margins.bottom,
     pageSettings.margins.top,
-    pageStridePx,
   ]);
 
   const insertPageBreak = useCallback(() => {
@@ -542,15 +591,29 @@ export function ImportedDocumentEditor({
       window.removeEventListener('resize', schedulePagination);
       window.cancelAnimationFrame(frame);
     };
-  }, [editor, paginateDocument]);
+  }, [canvasWidth, editor, paginateDocument]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setCanvasWidth(entry.contentRect.width);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
 
   const goToHeading = (position: number) => {
     editor?.chain().focus().setTextSelection(position).scrollIntoView().run();
   };
 
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
-      <aside className="imported-document-sidebar custom-scrollbar">
+    <div
+      className={`grid items-start gap-4 ${
+        readOnly ? 'grid-cols-1' : 'xl:grid-cols-[280px_minmax(0,1fr)]'
+      }`}
+    >
+      {!readOnly ? <aside className="imported-document-sidebar custom-scrollbar">
         <details className="imported-document-panel" open>
           <summary className="imported-document-panel-title">Text &amp; formatting</summary>
           <div className="grid grid-cols-4 gap-1.5">
@@ -864,9 +927,10 @@ export function ImportedDocumentEditor({
             </p>
           )}
         </details>
-      </aside>
+      </aside> : null}
 
       <div
+        ref={canvasRef}
         className="min-w-0 overflow-auto rounded-container bg-surface p-3 sm:p-6"
         onPaste={pasteImage}
       >
@@ -875,7 +939,16 @@ export function ImportedDocumentEditor({
           className="imported-document-paper mx-auto overflow-hidden rounded-control border border-outline-variant/30 shadow-soft"
           style={pageStyle}
         >
-          {visibleHeadings.length > 0 ? (
+          <div className="imported-document-page-backgrounds" aria-hidden="true">
+            {visiblePageLayouts.map((page, index) => (
+              <div
+                className="imported-document-page-background"
+                key={`${page.top}-${index}`}
+                style={{ top: `${page.top}px`, height: `${page.height}px` }}
+              />
+            ))}
+          </div>
+          {visibleHeadings.length > 0 && !hasExistingToc ? (
             <section className="imported-document-contents-preview" aria-label="Generated table of contents">
               <h3>Contents</h3>
               <p className="imported-document-contents-description">

@@ -233,7 +233,23 @@ body {
   background-color: var(--outline-variant);
 }
 
+.imported-document-page-backgrounds {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.imported-document-page-background {
+  position: absolute;
+  right: 0;
+  left: 0;
+  background-color: var(--surface-strong);
+}
+
 .imported-document-contents-preview {
+  position: relative;
+  z-index: 1;
   margin-bottom: 1.5rem;
   color: var(--foreground);
   font-size: 0.9rem;
@@ -289,7 +305,6 @@ body {
 }
 
 .imported-document-editor .imported-document-prosemirror {
-  min-height: 100%;
   padding: 0;
   color: var(--foreground);
   background: transparent;
@@ -306,24 +321,18 @@ body {
   margin-top: 0.75rem;
 }
 
+.imported-document-editor {
+  position: relative;
+  z-index: 1;
+}
+
 .imported-document-prosemirror h1,
 .imported-document-prosemirror h2,
 .imported-document-prosemirror h3 {
   color: var(--foreground);
+  font-size: inherit;
   font-weight: 700;
   line-height: 1.25;
-}
-
-.imported-document-prosemirror h1 {
-  font-size: 1.75rem;
-}
-
-.imported-document-prosemirror h2 {
-  font-size: 1.5rem;
-}
-
-.imported-document-prosemirror h3 {
-  font-size: 1.25rem;
 }
 
 .imported-document-prosemirror ul,
@@ -366,6 +375,10 @@ body {
   border-top: 1px dashed var(--outline-variant);
   font-size: 0;
   line-height: 0;
+}
+
+.imported-document-prosemirror > .imported-document-page-break {
+  margin: 0;
 }
 
 @media (min-width: 1280px) {

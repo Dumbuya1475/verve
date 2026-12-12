@@ -6,14 +6,50 @@ import { Icon } from '@/components/Icon';
 type ExportShareDialogProps = {
   onClose: () => void;
   showSurvey: boolean;
+  exportedFile?: File | null;
 };
 
-export function ExportShareDialog({ onClose, showSurvey }: ExportShareDialogProps) {
+export function ExportShareDialog({
+  onClose,
+  showSurvey,
+  exportedFile = null,
+}: ExportShareDialogProps) {
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [rating, setRating] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [surveyStatus, setSurveyStatus] = useState<'idle' | 'pending' | 'success' | 'error'>('idle');
   const [surveyError, setSurveyError] = useState<string | null>(null);
+
+  async function shareExportedFile() {
+    if (!exportedFile || exportedFile.size === 0) {
+      setShareMessage('The exported file is unavailable. Export the document again and try sharing it.');
+      return;
+    }
+
+    if (
+      typeof navigator.share !== 'function' ||
+      navigator.canShare?.({ files: [exportedFile] }) !== true
+    ) {
+      setShareMessage(
+        `This browser cannot share files directly. The exported file (${exportedFile.name}) has been downloaded; attach it to your message.`,
+      );
+      return;
+    }
+
+    try {
+      await navigator.share({
+        files: [exportedFile],
+        title: exportedFile.name.replace(/\.(pdf|docx)$/i, ''),
+      });
+      setShareMessage(`Shared ${exportedFile.name}.`);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      console.error('Could not share exported assignment file', error);
+      setShareMessage(
+        `Could not share the file directly. It was downloaded as ${exportedFile.name}; attach it to your message.`,
+      );
+    }
+  }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -105,7 +141,6 @@ export function ExportShareDialog({ onClose, showSurvey }: ExportShareDialogProp
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold text-primary">Export complete</p>
             <h2 id="export-follow-up-title" className="mt-1 text-2xl font-semibold text-foreground">
               Share Verve on campus
             </h2>
@@ -122,6 +157,21 @@ export function ExportShareDialog({ onClose, showSurvey }: ExportShareDialogProp
             <Icon name="close" />
           </button>
         </div>
+
+        {exportedFile ? (
+          <section className="mt-5 rounded-container border border-outline-variant/30 bg-surface p-4">
+            <h3 className="text-sm font-semibold text-foreground">Share your assignment file</h3>
+            <p className="mt-1 break-all text-sm text-secondary">{exportedFile.name}</p>
+            <button
+              className="mt-3 inline-flex items-center gap-2 rounded-control bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft hover:opacity-90 focus-ring"
+              onClick={() => void shareExportedFile()}
+              type="button"
+            >
+              <Icon name="share" className="text-[18px]" />
+              Share file
+            </button>
+          </section>
+        ) : null}
 
         <div className="mt-5 flex flex-wrap gap-3">
           <button

@@ -182,7 +182,7 @@ async function addCanvasPages(pdf: PdfDoc, canvas: HTMLCanvasElement, startOnNew
   }
 }
 
-export async function exportAssignmentPdf(draft: AssignmentDraft, filename?: string): Promise<void> {
+export async function exportAssignmentPdf(draft: AssignmentDraft, filename?: string): Promise<File> {
   const cover = draft.includeCover ? readCoverDraft() : null;
   if (draft.includeCover && !cover) {
     throw new Error('Turn off “Add cover as page 1”, or fill in a cover first.');
@@ -227,10 +227,19 @@ export async function exportAssignmentPdf(draft: AssignmentDraft, filename?: str
     iframe.remove();
   }
 
-  pdf.save(exportFilename(filename, assignmentFilename(draft, 'pdf').replace(/\.pdf$/i, ''), 'pdf'));
+  const outputFilename = exportFilename(
+    filename,
+    assignmentFilename(draft, 'pdf').replace(/\.pdf$/i, ''),
+    'pdf',
+  );
+  const file = new File([pdf.output('blob')], outputFilename, {
+    type: 'application/pdf',
+  });
+  await downloadBlob(file, outputFilename);
+  return file;
 }
 
-export async function exportAssignmentWord(draft: AssignmentDraft, filename?: string): Promise<void> {
+export async function exportAssignmentWord(draft: AssignmentDraft, filename?: string): Promise<File> {
   const cover = draft.includeCover ? readCoverDraft() : null;
   if (draft.includeCover && !cover) {
     throw new Error('Turn off “Add cover as page 1”, or fill in a cover first.');
@@ -263,8 +272,14 @@ export async function exportAssignmentWord(draft: AssignmentDraft, filename?: st
   });
 
   const blob = await Packer.toBlob(doc);
-  await downloadBlob(
-    blob,
-    exportFilename(filename, assignmentFilename(draft, 'docx').replace(/\.docx$/i, ''), 'docx'),
+  const outputFilename = exportFilename(
+    filename,
+    assignmentFilename(draft, 'docx').replace(/\.docx$/i, ''),
+    'docx',
   );
+  const file = new File([blob], outputFilename, {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  await downloadBlob(file, outputFilename);
+  return file;
 }
