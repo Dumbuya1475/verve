@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { feedbackBodySchema } from '@/lib/validation';
 import { getFirebaseWebConfig } from '@/lib/firebase/config';
-import { SESSION_COOKIE, verifyIdToken } from '@/lib/firebase/session';
+import { SESSION_COOKIE } from '@/lib/firebase/session';
+import { verifyFirebaseSession } from '@/lib/firebase/admin';
 
 type FirestoreFields = Record<string, { stringValue: string }>;
 
@@ -35,7 +36,18 @@ export async function POST(request: Request) {
 
   const store = await cookies();
   const sessionToken = store.get(SESSION_COOKIE)?.value;
-  const sessionUser = sessionToken ? await verifyIdToken(sessionToken) : null;
+  let sessionUser = null;
+  if (sessionToken) {
+    try {
+      sessionUser = await verifyFirebaseSession(sessionToken);
+    } catch (error) {
+      console.error('Could not verify session for feedback', error);
+      return NextResponse.json(
+        { error: 'Could not verify your session right now. Please try again.' },
+        { status: 503 },
+      );
+    }
+  }
 
   const name = parsed.data.name?.trim() || sessionUser?.displayName || '';
   const email = parsed.data.email?.trim() || sessionUser?.email || '';

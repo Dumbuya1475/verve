@@ -144,6 +144,7 @@ export default function CoverPage() {
   const [filename, setFilename] = useState("");
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [pendingShareFile, setPendingShareFile] = useState<File | null>(null);
   const [importedDocument, setImportedDocument] = useState<File | null>(null);
   const [importedDocumentHtml, setImportedDocumentHtml] = useState("");
   const [importedDocumentHeadingPages, setImportedDocumentHeadingPages] =
@@ -166,6 +167,7 @@ export default function CoverPage() {
     uid: string;
     canPrint: boolean;
     canEditImportedDocument: boolean;
+    canUseDocxConverter: boolean;
   } | null>(null);
   const canPrint = Boolean(
     user?.uid &&
@@ -176,6 +178,11 @@ export default function CoverPage() {
     user?.uid &&
       accountPermissions?.uid === user.uid &&
       accountPermissions.canEditImportedDocument,
+  );
+  const canUseDocxConverter = Boolean(
+    user?.uid &&
+      accountPermissions?.uid === user.uid &&
+      accountPermissions.canUseDocxConverter,
   );
   const cloudReadyUserId = useRef<string | null>(null);
   const hasLocalDraftRef = useRef(false);
@@ -284,12 +291,14 @@ export default function CoverPage() {
         const result = (await response.json()) as {
           canPrint?: boolean;
           canEditImportedDocument?: boolean;
+          canUseDocxConverter?: boolean;
         };
         if (!cancelled) {
           setAccountPermissions({
             uid,
             canPrint: result.canPrint === true,
             canEditImportedDocument: result.canEditImportedDocument === true,
+            canUseDocxConverter: result.canUseDocxConverter === true,
           });
         }
       })
@@ -555,6 +564,7 @@ export default function CoverPage() {
     if (exporting) return false;
     setExportError(null);
     setExportNotice(null);
+    setPendingShareFile(null);
     const includesDocument = kind === "combined-pdf" || kind === "combined-word";
 
     if (
@@ -562,6 +572,25 @@ export default function CoverPage() {
       (!importedDocument || !importedDocumentHtml)
     ) {
       setExportError("Import a Word document before exporting it.");
+      return false;
+    }
+
+    if (kind === "combined-pdf" && !canUseDocxConverter) {
+      setExportError(
+        "Combined PDF conversion is available only to the administrator during testing.",
+      );
+      return false;
+    }
+
+    if (
+      kind === "combined-pdf" &&
+      importedDocument &&
+      (!canEditImportedDocument || !hasEditedImportedDocument) &&
+      !navigator.onLine
+    ) {
+      setExportError(
+        "Combined PDF export needs an internet connection to preserve the original Word layout. Your document is not uploaded until you choose Combined PDF.",
+      );
       return false;
     }
 
@@ -640,11 +669,15 @@ export default function CoverPage() {
           type,
           formData,
           groupMembers,
+          documentFile: importedDocument,
+          preserveOriginalDocument:
+            !canEditImportedDocument || !hasEditedImportedDocument,
           documentHtml: importedDocumentHtml,
           documentTitle: importedDocument.name.replace(/\.docx$/i, ""),
           pageSettings: importedDocumentPageSettings,
           tocDepth: importedDocumentTocDepth,
           tocPageNumbers: importedDocumentHeadingPages,
+          reservationId: guestReservationId ?? undefined,
           download: !shareDocument,
           filename,
         });
@@ -663,36 +696,7 @@ export default function CoverPage() {
           download: !shareDocument,
         });
       }
-      if (shareDocument && fileToShare) {
-        const title = fileToShare.name.replace(/\.(docx|pdf)$/i, "");
-        const text = "Sharing an edited assignment document from Verve.";
-        const canShareFile =
-          typeof navigator.share === "function" &&
-          navigator.canShare?.({ files: [fileToShare] }) === true;
-        if (canShareFile) {
-          try {
-            await navigator.share({ files: [fileToShare], title, text });
-          } catch (error) {
-            if (error instanceof Error && error.name === "AbortError") throw error;
-            console.error("Native file sharing failed; downloading the file instead", error);
-            await downloadExportFile(fileToShare);
-            setExportNotice(
-              fileToShare.type ===
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                ? "This device cannot share Word files directly from Verve. The .docx was downloaded; attach it to your message from Downloads."
-                : "Native file sharing is unavailable here, so the file was downloaded instead.",
-            );
-          }
-        } else {
-          await downloadExportFile(fileToShare);
-          setExportNotice(
-            fileToShare.type ===
-              "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-              ? "This device cannot share Word files directly from Verve. The .docx was downloaded; attach it to your message from Downloads."
-              : "Native file sharing is unavailable here, so the file was downloaded instead.",
-          );
-        }
-      }
+      if (shareDocument && fileToShare) setPendingShareFile(fileToShare);
     } catch (error) {
       console.error(error);
       if (guestReservationId) {
@@ -799,6 +803,45 @@ export default function CoverPage() {
     setExportStage(null);
     setShowSurvey(shouldShowSurvey);
     return true;
+  };
+
+  const sharePreparedFile = async () => {
+    if (!pendingShareFile) return;
+    const downloadAsFallback = async (message: string) => {
+      try {
+        await downloadExportFile(pendingShareFile);
+        setExportNotice(message);
+      } catch (error) {
+        console.error("Could not download the prepared export", error);
+        setExportError(
+          error instanceof Error
+            ? error.message
+            : "Could not download the prepared file.",
+        );
+      }
+    };
+
+    if (typeof navigator.share !== "function") {
+      await downloadAsFallback(
+        "This browser cannot open the app share sheet. The file was downloaded; attach it from Downloads.",
+      );
+      return;
+    }
+
+    try {
+      await navigator.share({
+        files: [pendingShareFile],
+        title: pendingShareFile.name.replace(/\.(docx|pdf)$/i, ""),
+        text: "Sharing an assignment document from Verve.",
+      });
+      setExportNotice("The file was shared.");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      console.error("Native file sharing failed; downloading the file instead", error);
+      await downloadAsFallback(
+        "This browser or device could not share this file type. The file was downloaded; attach it from Downloads.",
+      );
+    }
   };
 
   const exportButtons = (
@@ -1413,14 +1456,21 @@ export default function CoverPage() {
       {exportDialogOpen ? (
         <CoverExportDialog
           hasImportedDocument={Boolean(importedDocument && importedDocumentHtml)}
+          canExportCombinedPdf={canUseDocxConverter}
           exporting={exporting}
           exportStage={exportStage}
           error={exportError}
           notice={exportNotice}
           filename={filename}
-          onFilenameChange={setFilename}
+          onFilenameChange={(value) => {
+            setFilename(value);
+            setPendingShareFile(null);
+          }}
+          shareFileReady={Boolean(pendingShareFile)}
+          onShareOptionsChange={() => setPendingShareFile(null)}
           onClose={() => setExportDialogOpen(false)}
           onExport={runExport}
+          onShareFile={sharePreparedFile}
         />
       ) : null}
       {documentEditorOpen && importedDocument ? (

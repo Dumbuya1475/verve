@@ -24,7 +24,7 @@ export default function PrivacyPage() {
       <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
         Verve privacy policy
       </h1>
-      <p className="mt-3 text-sm text-secondary">Last updated: October 11, 2026</p>
+      <p className="mt-3 text-sm text-secondary">Last updated: December 13, 2026</p>
 
       <div className="mt-8 space-y-8 text-base leading-relaxed text-secondary">
         <section>
@@ -44,6 +44,16 @@ export default function PrivacyPage() {
             message and any name, email, or account identifier supplied with it are stored for the
             Verve team.
           </p>
+          <p className="mt-2">
+            Importing a Word document for preview and exporting a combined Word file are processed
+            in your browser. If you choose <strong>Cover Page + Assignment PDF</strong>, the
+            original DOCX and generated cover PDF are sent over HTTPS to a Verve-controlled
+            conversion worker. The worker converts the DOCX with LibreOffice, joins the cover as
+            the first PDF page, and removes its temporary working files after the conversion. The
+            files are not sent to Vercel or a public document-conversion API, and are not used for
+            analytics or saved as assignment storage. The worker’s cloud host may process ordinary
+            connection and service-operation metadata.
+          </p>
         </section>
 
         <section>
@@ -52,7 +62,8 @@ export default function PrivacyPage() {
             Information is used to provide sign-in, save and sync assignment drafts, create export
             usage totals, receive survey responses and feedback, and maintain and improve Verve.
             Sharing from the export prompt shares a link to Verve; it does not send your assignment
-            or cover to your contacts.
+            or cover to your contacts. The DOCX upload described above happens only when you choose
+            the combined PDF export.
           </p>
         </section>
 
@@ -75,9 +86,11 @@ export default function PrivacyPage() {
           <h2 className="text-xl font-semibold text-foreground">Storage and service providers</h2>
           <p className="mt-2">
             Verve uses Firebase Authentication and Cloud Firestore for account and application
-            data, and Vercel to host the website. Access to analytics and survey records is limited
-            to the application server and authorized administrators. Do not enter sensitive
-            personal information into assignment drafts, feedback, or survey comments.
+            data, Vercel to host the website, and a Verve-controlled conversion worker for combined
+            DOCX-to-PDF exports. The worker’s container uses temporary working files and removes
+            them after each conversion. Access to analytics and survey records is limited to the
+            application server and authorized administrators. Do not enter sensitive personal
+            information into feedback or survey comments.
           </p>
         </section>
 

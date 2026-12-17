@@ -105,5 +105,34 @@ export function getConfiguredCafePrintUids(): Set<string> {
 export async function verifyFirebaseSession(
   idToken: string,
 ): Promise<Awaited<ReturnType<typeof verifyFirebaseIdToken>>> {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim()) {
+    const auth = await getFirebaseAdminAuth();
+    try {
+      const decoded = await auth.verifyIdToken(idToken);
+      return {
+        uid: decoded.uid,
+        email: decoded.email ?? null,
+        displayName: decoded.name ?? null,
+      };
+    } catch (error) {
+      const code =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        typeof error.code === 'string'
+          ? error.code
+          : null;
+      if (
+        code === 'auth/argument-error' ||
+        code === 'auth/invalid-id-token' ||
+        code === 'auth/id-token-expired' ||
+        code === 'auth/id-token-revoked'
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   return verifyFirebaseIdToken(idToken);
 }

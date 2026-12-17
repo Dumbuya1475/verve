@@ -8,7 +8,7 @@ A calm academic workspace for **university students in Sierra Leone** — not a 
 **Source:** [github.com/Dumbuya1475/verve](https://github.com/Dumbuya1475/verve)  
 Clone: `https://github.com/Dumbuya1475/verve.git`
 
-Students fill in an assignment cover page (Individual or Group), import a Word document to preview it with the cover, and export the cover and assignment together or separately. During beta, document editing is limited to the configured administrator. Imported documents are processed locally, and combined Word exports preserve the original assignment content.
+Students fill in an assignment cover page (Individual or Group), import a Word document to preview it with the cover, and export the cover and assignment together or separately. During beta, document editing is limited to the configured administrator. DOCX preview and combined Word export remain on-device. When a student chooses **Cover Page + Assignment → PDF**, Verve sends the original DOCX and cover PDF over HTTPS to its temporary conversion worker so LibreOffice can preserve the Word layout; the worker deletes its temporary files after the combined PDF is returned.
 
 The public name in the UI is **Verve**. CommitCraft is the project name used in design and contributor docs.
 
@@ -19,7 +19,7 @@ The public name in the UI is **Verve**. CommitCraft is the project name used in 
 - Import and preview Word (.docx) content alongside the cover page; document editing is available only to `ADMIN_UID` during beta
 - Preview variable-height pages capped at A4, preserve imported heading sizes, and avoid generating a duplicate table of contents
 - Generate a table of contents from headings when the document does not already have one; Word exports refresh page references
-- Export an imported assignment together with the cover page as PDF or editable Word (.docx); the cover is inserted as an image
+- Export an imported assignment together with the cover page as PDF or editable Word (.docx); combined PDF uses the original DOCX in a temporary LibreOffice conversion worker, while combined Word preserves the original assignment content
 - Share Verve with classmates after exporting, and answer a short survey after your fourth export
 - Sign up and sign in with **Firebase Auth** (email/password, plus Google)
 - Send product feedback
@@ -116,6 +116,14 @@ The service-account key is a server secret: never use a `NEXT_PUBLIC_` prefix, c
 The public homepage shows only the total recorded export count. It is calculated server-side from the `exportEvents` collection and cached for one hour; account and guest counts remain restricted to `/usage`.
 
 Signed-out visitors can make one free export per browser cookie, shared between cover and document exports. Later exports require an account. The guest limit is intended to prevent repeat use in normal browsing; clearing cookies or using another browser may reset it. Guest exports are recorded without a Firebase account and are shown separately in the dashboard. These counts represent recorded export actions, not independently verified downloads: PDF and cover-page Word files are generated in the browser.
+
+### Combined DOCX + cover PDF conversion
+
+The combined PDF action sends the selected DOCX and the generated cover PDF directly from the browser to the Verve-controlled converter. The converter runs LibreOffice and `pdfunite` in an isolated container, uses only temporary working files, and removes those files after each request. The source document is not sent to Vercel or a public conversion API. DOCX preview, cover-only exports, and combined Word exports continue to run locally. Combined PDF export is unavailable until the worker is deployed and configured.
+
+During the initial converter test, only the account whose Firebase UID matches the server-side `ADMIN_UID` can request a conversion ticket. Other accounts see the combined PDF option disabled; the server enforces the same restriction independently of the UI.
+
+To run the worker locally or deploy it, follow [the conversion worker guide](./services/docx-converter/README.md). Configure `DOCX_CONVERTER_URL` and `DOCX_CONVERTER_SHARED_SECRET` as server-only variables in the Next.js deployment; use the same secret in the worker, and allow only the production Verve origin in `VERVE_ALLOWED_ORIGINS`.
 
 <!-- ## 3. Buy Me a Coffee (optional) -->
 

@@ -13,14 +13,18 @@ type ExportFormat = 'pdf' | 'word';
 
 type CoverExportDialogProps = {
   hasImportedDocument: boolean;
+  canExportCombinedPdf: boolean;
   exporting: ExportFormat | null;
   exportStage: 'creating' | 'recording' | null;
   error: string | null;
   notice: string | null;
   filename: string;
+  shareFileReady: boolean;
   onFilenameChange: (filename: string) => void;
+  onShareOptionsChange: () => void;
   onClose: () => void;
   onExport: (action: CoverExportAction, shareFile?: boolean) => Promise<boolean>;
+  onShareFile: () => Promise<void>;
 };
 
 const optionClass =
@@ -28,14 +32,18 @@ const optionClass =
 
 export function CoverExportDialog({
   hasImportedDocument,
+  canExportCombinedPdf,
   exporting,
   exportStage,
   error,
   notice,
   filename,
+  shareFileReady,
   onFilenameChange,
+  onShareOptionsChange,
   onClose,
   onExport,
+  onShareFile,
 }: CoverExportDialogProps) {
   const [shareFormat, setShareFormat] = useState<ExportFormat>('pdf');
   const [status, setStatus] = useState<string | null>(null);
@@ -55,8 +63,10 @@ export function CoverExportDialog({
     }
   }
 
+  const effectiveShareFormat =
+    hasImportedDocument && !canExportCombinedPdf ? 'word' : shareFormat;
   const shareAction: CoverExportAction = hasImportedDocument
-    ? shareFormat === 'pdf'
+    ? effectiveShareFormat === 'pdf'
       ? 'combined-pdf'
       : 'combined-word'
     : shareFormat === 'pdf'
@@ -153,7 +163,7 @@ export function CoverExportDialog({
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <button
                   className={optionClass}
-                  disabled={Boolean(exporting)}
+                  disabled={Boolean(exporting) || !canExportCombinedPdf}
                   onClick={() => void handleExport('combined-pdf')}
                   type="button"
                 >
@@ -170,6 +180,11 @@ export function CoverExportDialog({
                   <span className="text-xs font-normal text-secondary">Editable assignment</span>
                 </button>
               </div>
+              {!canExportCombinedPdf ? (
+                <p className="mt-2 text-xs text-secondary">
+                  Combined PDF conversion is being tested by the administrator. Combined Word export is available.
+                </p>
+              ) : null}
             </>
           ) : (
             <p className="mt-1 text-xs text-secondary">
@@ -180,31 +195,45 @@ export function CoverExportDialog({
 
         <section className="mt-5 border-t border-outline-variant/30 pt-5">
           <h3 className="text-sm font-semibold text-foreground">Share your document</h3>
-          {/* <p className="mt-1 text-xs text-secondary">
-            Your device will show the sharing apps it supports. If file sharing is unavailable,
-            Verve downloads the selected file instead.
-          </p> */}
+          <p className="mt-1 text-xs text-secondary">
+            Prepare the file first, then tap Share with another app to open your device&apos;s share sheet.
+          </p>
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <label className="min-w-36 flex-1 text-sm font-medium text-foreground">
               File type
               <select
                 className="mt-1.5 w-full rounded-control border border-outline-variant/50 bg-surface px-3 py-2 text-foreground focus-ring"
                 disabled={Boolean(exporting)}
-                onChange={(event) => setShareFormat(event.target.value as ExportFormat)}
-                value={shareFormat}
+                onChange={(event) => {
+                  setShareFormat(event.target.value as ExportFormat);
+                  setStatus(null);
+                  onShareOptionsChange();
+                }}
+                value={effectiveShareFormat}
               >
-                <option value="pdf">PDF</option>
+                <option
+                  disabled={hasImportedDocument && !canExportCombinedPdf}
+                  value="pdf"
+                >
+                  PDF
+                </option>
                 <option value="word">Word (.docx)</option>
               </select>
             </label>
             <button
               className="inline-flex min-h-10 items-center justify-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-soft hover:opacity-90 focus-ring disabled:opacity-60"
               disabled={Boolean(exporting)}
-              onClick={() => void handleExport(shareAction, true)}
+              onClick={() => {
+                if (shareFileReady) {
+                  void onShareFile();
+                } else {
+                  void handleExport(shareAction, true);
+                }
+              }}
               type="button"
             >
               <Icon name="share" />
-              Share file
+              {shareFileReady ? 'Share with another app' : 'Prepare to share'}
             </button>
           </div>
         </section>

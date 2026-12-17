@@ -18,6 +18,7 @@ export async function GET() {
     return NextResponse.json({
       canPrint: Boolean(user && getConfiguredCafePrintUids().has(user.uid)),
       canEditImportedDocument: Boolean(user && isConfiguredAdminUid(user.uid)),
+      canUseDocxConverter: Boolean(user && isConfiguredAdminUid(user.uid)),
     });
   } catch (error) {
     console.error('Could not verify account permissions', error);

@@ -33,6 +33,7 @@ export async function verifyIdToken(idToken: string): Promise<SessionUser | null
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken }),
+      signal: AbortSignal.timeout(10_000),
     },
   );
 

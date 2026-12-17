@@ -51,6 +51,7 @@ export function warmExportModules(): Promise<void> {
           import('file-saver'),
           import('mammoth'),
           import('@turbodocx/html-to-docx'),
+          import('docx-preview'),
           import('jszip'),
         ]);
         resolve();

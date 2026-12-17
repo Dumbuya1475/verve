@@ -195,6 +195,8 @@ export async function exportCoverPdf(params: {
 
 async function createDocumentPdfFile(params: {
   html: string;
+  originalDocument?: File;
+  preserveOriginalDocument?: boolean;
   title: string;
   pageSettings: ImportedDocumentPageSettings;
   tocDepth: number;
@@ -230,6 +232,22 @@ async function createDocumentPdfFile(params: {
     }
   }
 
+  if (
+    params.originalDocument &&
+    params.preserveOriginalDocument &&
+    params.coverImage
+  ) {
+    return renderOriginalDocumentPdf({
+      originalDocument: params.originalDocument,
+      title: params.title,
+      coverImage: params.coverImage,
+      generatedContentsHtml: contentsSection?.outerHTML,
+      pageSettings: params.pageSettings,
+      filename: params.filename,
+      download: params.download,
+    });
+  }
+
   const pageWidthMm = params.pageSettings.width / 56.692913;
   const pageHeightMm = params.pageSettings.height / 56.692913;
   const margins = {
@@ -250,20 +268,10 @@ async function createDocumentPdfFile(params: {
     'pointer-events:none',
     `width:${contentWidthMm}mm`,
     'background:#fff',
-    'color:#111',
-    'font-family:Arial,sans-serif',
-    'font-size:11pt',
-    'line-height:1.5',
-    'overflow-wrap:anywhere',
   ].join(';');
 
   const style = parsed.createElement('style');
   style.textContent = `
-    p { margin: 0 0 0.75em; }
-    h1, h2, h3 { font-size: inherit; }
-    h1 { margin: 0 0 0.85em; }
-    h2 { margin: 0 0 0.75em; }
-    h3, h4, h5, h6 { margin: 0 0 0.65em; }
     .verve-generated-table-of-contents { margin: 0 0 1rem; }
     .verve-generated-table-of-contents h1 { margin: 0 0 1rem; font-size: 18pt; }
     .verve-generated-table-of-contents p { margin: 0 0 0.5rem; }
@@ -271,7 +279,6 @@ async function createDocumentPdfFile(params: {
     .verve-pdf-toc-leader { flex: 1; min-width: 1rem; border-bottom: 1px dashed #666; }
     [data-page-break] { display: block; height: 0; margin: 0; }
     h1, h2, h3, h4, h5, h6, img:not(.verve-pdf-cover-image), table, tr { break-inside: avoid; page-break-inside: avoid; }
-    table { width: 100%; border-collapse: collapse; }
     img { max-width: 100%; height: auto; }
   `;
   target.appendChild(style);
@@ -401,6 +408,253 @@ async function createDocumentPdfFile(params: {
   }
 }
 
+async function renderOriginalDocumentPdf(params: {
+  originalDocument: File;
+  title: string;
+  coverImage: string;
+  generatedContentsHtml?: string;
+  pageSettings: ImportedDocumentPageSettings;
+  filename: string;
+  download?: boolean;
+}): Promise<File> {
+  const surface = document.createElement('div');
+  surface.id = 'verve-pdf-render-surface';
+  surface.style.cssText =
+    'position:fixed;left:0;top:0;z-index:0;opacity:0;pointer-events:none;width:max-content;background:#fff;';
+  const styles = document.createElement('div');
+  const body = document.createElement('div');
+  surface.append(styles, body);
+  document.body.appendChild(surface);
+
+  try {
+    const { renderAsync } = await import('docx-preview');
+    await renderAsync(params.originalDocument, body, styles, {
+      className: 'verve-docx',
+      breakPages: true,
+      ignoreLastRenderedPageBreak: false,
+      useBase64URL: true,
+      renderHeaders: true,
+      renderFooters: true,
+      renderFootnotes: true,
+      renderEndnotes: true,
+    });
+    await waitForImages(body.ownerDocument);
+
+    const pages = Array.from(
+      body.querySelectorAll<HTMLElement>('section.verve-docx'),
+    );
+    if (pages.length === 0) {
+      throw new Error('Could not render pages from the imported Word document.');
+    }
+
+    const { default: html2canvasModule } = await import('html2canvas');
+    const html2canvas = unwrapDefault(html2canvasModule);
+    const { jsPDF } = await import('jspdf');
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+    pdf.addImage(params.coverImage, 'JPEG', 0, 0, 210, 297);
+
+    if (params.generatedContentsHtml) {
+      const pageWidthMm = params.pageSettings.width / 56.692913;
+      const pageHeightMm = params.pageSettings.height / 56.692913;
+      const margins = {
+        top: params.pageSettings.margins.top / 56.692913,
+        right: params.pageSettings.margins.right / 56.692913,
+        bottom: params.pageSettings.margins.bottom / 56.692913,
+        left: params.pageSettings.margins.left / 56.692913,
+      };
+      const contentWidthMm = pageWidthMm - margins.left - margins.right;
+      const contentHeightMm = pageHeightMm - margins.top - margins.bottom;
+      const tocTarget = document.createElement('div');
+      tocTarget.id = 'verve-pdf-toc-surface';
+      tocTarget.style.cssText = [
+        'position:fixed',
+        'left:0',
+        'top:0',
+        'z-index:0',
+        'opacity:0',
+        'pointer-events:none',
+        `width:${contentWidthMm}mm`,
+        'background:#fff',
+      ].join(';');
+      const tocStyle = document.createElement('style');
+      tocStyle.textContent = `
+        .verve-generated-table-of-contents { margin: 0 0 1rem; }
+        .verve-generated-table-of-contents h1 { margin: 0 0 1rem; font-size: 18pt; }
+        .verve-generated-table-of-contents p { margin: 0 0 0.5rem; }
+        .verve-generated-table-of-contents a { color: inherit; }
+        .verve-pdf-toc-leader { flex: 1; min-width: 1rem; border-bottom: 1px dashed #666; }
+      `;
+      tocTarget.appendChild(tocStyle);
+      tocTarget.insertAdjacentHTML('beforeend', params.generatedContentsHtml);
+      surface.appendChild(tocTarget);
+      await waitForImages(tocTarget.ownerDocument);
+      const tocWidthPx = Math.ceil((contentWidthMm * 96) / 25.4);
+      const tocCanvas = await html2canvas(tocTarget, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        width: tocWidthPx,
+        height: Math.max(tocTarget.scrollHeight, 1),
+        windowWidth: tocWidthPx,
+        windowHeight: Math.max(tocTarget.scrollHeight, 1),
+        scrollX: 0,
+        scrollY: 0,
+        onclone: (clonedDocument) => {
+          const clonedSurface = clonedDocument.getElementById(surface.id);
+          if (clonedSurface) clonedSurface.style.opacity = '1';
+          const clone = clonedDocument.getElementById(tocTarget.id);
+          if (clone) clone.style.opacity = '1';
+        },
+      });
+      if (tocCanvas.width === 0 || tocCanvas.height === 0) {
+        throw new Error('Could not render the generated table of contents.');
+      }
+
+      const pageContentHeight = Math.max(
+        1,
+        Math.ceil((contentHeightMm * 96 * 2) / 25.4),
+      );
+      const tocPageCount = Math.max(
+        1,
+        Math.ceil(tocCanvas.height / pageContentHeight),
+      );
+      const orientation = pageWidthMm > pageHeightMm ? 'landscape' : 'portrait';
+      for (let index = 0; index < tocPageCount; index += 1) {
+        pdf.addPage([pageWidthMm, pageHeightMm], orientation);
+        const sourceY = index * pageContentHeight;
+        const sourceHeight = Math.min(
+          pageContentHeight,
+          tocCanvas.height - sourceY,
+        );
+        const tocPage = document.createElement('canvas');
+        tocPage.width = tocCanvas.width;
+        tocPage.height = sourceHeight;
+        const context = tocPage.getContext('2d');
+        if (!context) {
+          throw new Error('Could not prepare a table-of-contents PDF page.');
+        }
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, tocPage.width, tocPage.height);
+        context.drawImage(
+          tocCanvas,
+          0,
+          sourceY,
+          tocCanvas.width,
+          sourceHeight,
+          0,
+          0,
+          tocCanvas.width,
+          sourceHeight,
+        );
+        pdf.addImage(
+          tocPage.toDataURL('image/jpeg', 0.98),
+          'JPEG',
+          margins.left,
+          margins.top,
+          contentWidthMm,
+          (sourceHeight * 25.4) / (96 * 2),
+        );
+      }
+      tocTarget.remove();
+    }
+
+    for (const page of pages) {
+      const bounds = page.getBoundingClientRect();
+      const pageWidthPx = Math.ceil(bounds.width);
+      const pageHeightPx = Math.ceil(bounds.height);
+      if (pageWidthPx < 1 || pageHeightPx < 1) {
+        throw new Error('The imported Word document contains an empty page.');
+      }
+
+      const minHeight = Number.parseFloat(window.getComputedStyle(page).minHeight);
+      const physicalPageHeight =
+        Number.isFinite(minHeight) && minHeight > 0
+          ? Math.min(bounds.height, minHeight)
+          : bounds.height;
+      page.style.boxShadow = 'none';
+
+      const canvas = await html2canvas(page, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        width: pageWidthPx,
+        height: pageHeightPx,
+        windowWidth: pageWidthPx,
+        windowHeight: pageHeightPx,
+        scrollX: 0,
+        scrollY: 0,
+        onclone: (clonedDocument) => {
+          const clonedSurface = clonedDocument.getElementById(surface.id);
+          if (clonedSurface) clonedSurface.style.opacity = '1';
+        },
+      });
+      if (canvas.width === 0 || canvas.height === 0) {
+        throw new Error('Could not capture an imported Word document page.');
+      }
+
+      const pageWidthMm = (bounds.width * 25.4) / 96;
+      const pageHeightMm = (physicalPageHeight * 25.4) / 96;
+      const orientation = pageWidthMm > pageHeightMm ? 'landscape' : 'portrait';
+      const sourcePageHeight = Math.max(1, Math.ceil(physicalPageHeight * 2));
+      const trailingPixels = canvas.height % sourcePageHeight;
+      const renderedHeight =
+        trailingPixels <= 2 ? canvas.height - trailingPixels : canvas.height;
+      const sliceCount = Math.max(1, Math.ceil(renderedHeight / sourcePageHeight));
+
+      for (let slice = 0; slice < sliceCount; slice += 1) {
+        if (params.coverImage || slice > 0 || page !== pages[0]) {
+          pdf.addPage([pageWidthMm, pageHeightMm], orientation);
+        }
+
+        const sourceY = slice * sourcePageHeight;
+        const sourceHeight = Math.min(sourcePageHeight, renderedHeight - sourceY);
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = sourceHeight;
+        const context = pageCanvas.getContext('2d');
+        if (!context) {
+          throw new Error('Could not prepare an imported Word PDF page.');
+        }
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        context.drawImage(
+          canvas,
+          0,
+          sourceY,
+          canvas.width,
+          sourceHeight,
+          0,
+          0,
+          canvas.width,
+          sourceHeight,
+        );
+        pdf.addImage(
+          pageCanvas.toDataURL('image/jpeg', 0.98),
+          'JPEG',
+          0,
+          0,
+          pageWidthMm,
+          (sourceHeight * 25.4) / (96 * 2),
+        );
+      }
+    }
+
+    pdf.setProperties({
+      title: params.title,
+      subject: 'Imported assignment document',
+    });
+    const file = new File([pdf.output('blob')], params.filename, {
+      type: 'application/pdf',
+    });
+    if (params.download !== false) await downloadBlob(file, params.filename);
+    return file;
+  } finally {
+    surface.remove();
+  }
+}
+
 export async function exportEditedDocumentPdf(params: {
   html: string;
   title: string;
@@ -415,25 +669,109 @@ export async function exportEditedDocumentPdf(params: {
   });
 }
 
+async function exportOriginalDocumentWithCover(params: {
+  type: CoverType;
+  formData: CoverFormData;
+  groupMembers: GroupMember[];
+  documentFile: File;
+  documentTitle: string;
+  filename: string;
+  reservationId?: string;
+  download?: boolean;
+}): Promise<File> {
+  const coverFile = await exportCoverPdf({
+    type: params.type,
+    formData: params.formData,
+    groupMembers: params.groupMembers,
+    download: false,
+  });
+  const ticketResponse = await fetch('/api/exports/conversion-ticket', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      params.reservationId ? { reservationId: params.reservationId } : {},
+    ),
+  });
+  const ticketContentType = ticketResponse.headers.get('content-type') ?? '';
+  if (!ticketContentType.includes('application/json')) {
+    throw new Error(
+      'The document conversion service returned an unexpected response. Try again later.',
+    );
+  }
+  const ticket = (await ticketResponse.json()) as {
+    token?: string;
+    converterUrl?: string;
+    error?: string;
+  };
+  if (!ticketResponse.ok || !ticket.token || !ticket.converterUrl) {
+    throw new Error(ticket.error ?? 'Could not authorize document conversion.');
+  }
+
+  const formData = new FormData();
+  formData.append('document', params.documentFile, params.documentFile.name);
+  formData.append('cover', coverFile, coverFile.name);
+  const response = await fetch(ticket.converterUrl, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${ticket.token}` },
+    body: formData,
+  });
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') ?? '';
+    const payload = contentType.includes('application/json')
+      ? ((await response.json()) as { error?: string })
+      : null;
+    throw new Error(payload?.error ?? 'Could not convert the imported Word document.');
+  }
+  if (!(response.headers.get('content-type') ?? '').includes('application/pdf')) {
+    throw new Error('The document conversion service did not return a PDF.');
+  }
+
+  const pdf = await response.blob();
+  if (pdf.size === 0) {
+    throw new Error('The document conversion service returned an empty PDF.');
+  }
+  const file = new File([pdf], params.filename, { type: 'application/pdf' });
+  if (params.download !== false) await downloadExportFile(file);
+  return file;
+}
+
 export async function exportCoverAndImportedDocumentPdf(params: {
   type: CoverType;
   formData: CoverFormData;
   groupMembers: GroupMember[];
+  documentFile: File;
+  preserveOriginalDocument?: boolean;
   documentHtml: string;
   documentTitle: string;
   pageSettings: ImportedDocumentPageSettings;
   tocDepth: number;
   tocPageNumbers?: number[];
   filename?: string;
+  reservationId?: string;
   download?: boolean;
 }): Promise<File> {
-  const coverImage = await captureCoverJpeg(params);
   const filename = coverFilename(params.formData, 'pdf', params.filename).replace(
     /\.pdf$/i,
     '_With_Document.pdf',
   );
+  if (params.preserveOriginalDocument) {
+    return exportOriginalDocumentWithCover({
+      type: params.type,
+      formData: params.formData,
+      groupMembers: params.groupMembers,
+      documentFile: params.documentFile,
+      documentTitle: params.documentTitle,
+      filename,
+      reservationId: params.reservationId,
+      download: params.download,
+    });
+  }
+
+  const coverImage = await captureCoverJpeg(params);
   return createDocumentPdfFile({
     html: params.documentHtml,
+    originalDocument: params.documentFile,
+    preserveOriginalDocument: params.preserveOriginalDocument,
     title: params.documentTitle,
     pageSettings: params.pageSettings,
     tocDepth: params.tocDepth,

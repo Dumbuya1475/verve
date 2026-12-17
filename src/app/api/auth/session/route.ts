@@ -4,8 +4,8 @@ import { sessionBodySchema } from '@/lib/validation';
 import {
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
-  verifyIdToken,
 } from '@/lib/firebase/session';
+import { verifyFirebaseSession } from '@/lib/firebase/admin';
 
 function cookieOptions() {
   return {
@@ -33,7 +33,16 @@ export async function POST(request: Request) {
     );
   }
 
-  const user = await verifyIdToken(parsed.data.idToken);
+  let user;
+  try {
+    user = await verifyFirebaseSession(parsed.data.idToken);
+  } catch (error) {
+    console.error('Could not verify sign-in session', error);
+    return NextResponse.json(
+      { error: 'Could not verify your sign-in session right now.' },
+      { status: 503 },
+    );
+  }
   if (!user) {
     return NextResponse.json(
       { error: 'That sign-in session is not valid. Sign in again.' },

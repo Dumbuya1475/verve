@@ -1,0 +1,16 @@
+{
+  "name": "verve-docx-converter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "busboy": "1.6.0"
+  }
+}
