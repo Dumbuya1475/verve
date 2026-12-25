@@ -41,4 +41,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-.vercel
+# local exports (contain user data; never commit)
+/exports/
+users-export*.csv

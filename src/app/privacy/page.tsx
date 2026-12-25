@@ -24,7 +24,7 @@ export default function PrivacyPage() {
       <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
         Verve privacy policy
       </h1>
-      <p className="mt-3 text-sm text-secondary">Last updated: December 13, 2026</p>
+      <p className="mt-3 text-sm text-secondary">Last updated: December 25, 2026</p>
 
       <div className="mt-8 space-y-8 text-base leading-relaxed text-secondary">
         <section>
@@ -42,7 +42,8 @@ export default function PrivacyPage() {
             export type, file format, and time to count usage. After your fourth recorded account
             export, Verve may ask for an optional rating and comment. If you send feedback, your
             message and any name, email, or account identifier supplied with it are stored for the
-            Verve team.
+            Verve team. When you create an account, Verve also records the version of our terms
+            you accepted and whether you opted in to optional email updates.
           </p>
           <p className="mt-2">
             Importing a Word document for preview and exporting a combined Word file are processed
@@ -61,9 +62,13 @@ export default function PrivacyPage() {
           <p className="mt-2">
             Information is used to provide sign-in, save and sync assignment drafts, create export
             usage totals, receive survey responses and feedback, and maintain and improve Verve.
-            Sharing from the export prompt shares a link to Verve; it does not send your assignment
-            or cover to your contacts. The DOCX upload described above happens only when you choose
-            the combined PDF export.
+            If you opt in to email updates during sign-up, your email address may be used to send
+            occasional product updates and seasonal greetings. We do not sell your email address
+            or use it for third-party advertising, and you can opt out at any time through the{' '}
+            <Link className="font-medium text-primary hover:underline" href="/feedback">feedback page</Link>{' '}
+            or by replying to a message. Sharing from the export prompt shares a link to Verve; it
+            does not send your assignment or cover to your contacts. The DOCX upload described above
+            happens only when you choose the combined PDF export.
           </p>
         </section>
 
@@ -108,7 +113,10 @@ export default function PrivacyPage() {
           <h2 className="text-xl font-semibold text-foreground">Updates and contact</h2>
           <p className="mt-2">
             This policy may be updated as Verve changes. The latest version will be available at
-            this page. For privacy questions, use the <Link className="font-medium text-primary hover:underline" href="/feedback">feedback page</Link>.
+            this page. You can also review our{' '}
+            <Link className="font-medium text-primary hover:underline" href="/terms">terms of service</Link>.
+            For privacy questions or to opt out of optional emails, use the{' '}
+            <Link className="font-medium text-primary hover:underline" href="/feedback">feedback page</Link>.
           </p>
         </section>
       </div>

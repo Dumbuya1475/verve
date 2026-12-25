@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/Icon';
 
-const DISMISSAL_KEY = 'verve-whats-new-semester-update-2026';
+const DISMISSAL_KEY = 'verve-whats-new-christmas-2026';
 
 const updates = [
   {
@@ -104,6 +104,15 @@ export function WhatsNewModal({ autoOpen = true }: { autoOpen?: boolean }) {
               >
                 <Icon name="close" />
               </button>
+            </div>
+
+            <div className="mt-3 rounded-control border border-outline-variant/50 bg-surface px-4 py-3">
+              <p className="text-sm font-semibold text-foreground">
+                <span aria-hidden="true">🎄 </span>Merry Christmas from Verve!
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-secondary">
+                Wishing all students a joyful holiday break and a smooth, successful semester ahead.
+              </p>
             </div>
 
             <p className="mt-3 text-sm leading-relaxed text-secondary">

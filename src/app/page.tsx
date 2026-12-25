@@ -375,6 +375,9 @@ export default function LandingPage() {
                 <Link className="text-sm text-secondary transition-colors hover:text-primary" href="/privacy">
                   Privacy policy
                 </Link>
+                <Link className="text-sm text-secondary transition-colors hover:text-primary" href="/terms">
+                  Terms of service
+                </Link>
               </nav>
             </div>
             <div className="flex flex-col gap-5">

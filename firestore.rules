@@ -102,5 +102,21 @@ service cloud.firestore {
         && request.resource.data.updatedAt is number;
       allow delete: if false;
     }
+
+    match /userPreferences/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'emailUpdatesOptIn', 'termsAcceptedVersion', 'termsAcceptedAt', 'updatedAt'
+        ])
+        && request.resource.data.emailUpdatesOptIn is bool
+        && request.resource.data.termsAcceptedVersion is string
+        && request.resource.data.termsAcceptedVersion.size() > 0
+        && request.resource.data.termsAcceptedVersion.size() <= 40
+        && request.resource.data.termsAcceptedAt is number
+        && request.resource.data.updatedAt is number;
+      allow delete: if false;
+    }
   }
 }

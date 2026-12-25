@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  getAdditionalUserInfo,
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
@@ -13,6 +14,7 @@ import { getFirebaseAuth } from '@/lib/firebase/client';
 import { isFirebaseConfigured } from '@/lib/firebase/config';
 import { safeNextPath } from '@/lib/firebase/constants';
 import { friendlyAuthError } from '@/lib/firebase/errors';
+import { saveUserPreferences } from '@/lib/firebase/preferences';
 import { useAuth } from '@/components/AuthProvider';
 
 const inputClass =
@@ -25,6 +27,15 @@ export function SignupForm() {
   const configured = isFirebaseConfigured();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [emailUpdatesOptIn, setEmailUpdatesOptIn] = useState(false);
+
+  async function persistPreferences(userId: string) {
+    try {
+      await saveUserPreferences(userId, { emailUpdatesOptIn });
+    } catch (err) {
+      console.error('Could not save signup preferences', err);
+    }
+  }
 
   async function finishSignIn(user: import('firebase/auth').User) {
     await refreshSessionCookie(user);
@@ -50,6 +61,7 @@ export function SignupForm() {
       if (name) {
         await updateProfile(credential.user, { displayName: name });
       }
+      await persistPreferences(credential.user.uid);
       await finishSignIn(credential.user);
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -68,6 +80,9 @@ export function SignupForm() {
     setPending(true);
     try {
       const credential = await signInWithPopup(auth, new GoogleAuthProvider());
+      if (getAdditionalUserInfo(credential)?.isNewUser) {
+        await persistPreferences(credential.user.uid);
+      }
       await finishSignIn(credential.user);
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -148,6 +163,19 @@ export function SignupForm() {
           </div>
         </div>
 
+        <label className="flex items-start gap-2.5 text-xs leading-relaxed text-secondary">
+          <input
+            type="checkbox"
+            checked={emailUpdatesOptIn}
+            onChange={(event) => setEmailUpdatesOptIn(event.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline-variant/70 accent-primary focus-ring"
+          />
+          <span>
+            Send me occasional Verve updates and holiday greetings by email (optional). You can
+            opt out anytime.
+          </span>
+        </label>
+
         <button
           type="submit"
           disabled={pending || !configured}
@@ -159,6 +187,10 @@ export function SignupForm() {
 
       <p className="text-center text-xs leading-relaxed text-secondary">
         By creating an account, you agree to our{' '}
+        <Link href="/terms" className="font-medium text-primary hover:underline focus-ring">
+          Terms of Service
+        </Link>{' '}
+        and{' '}
         <Link href="/privacy" className="font-medium text-primary hover:underline focus-ring">
           Privacy Policy
         </Link>

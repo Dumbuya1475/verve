@@ -13,5 +13,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: 'yearly',
       priority: 0.3,
     },
+    {
+      url: new URL('/terms', SITE_URL).toString(),
+      changeFrequency: 'yearly',
+      priority: 0.3,
+    },
   ];
 }

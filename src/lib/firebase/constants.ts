@@ -11,6 +11,7 @@ export const PUBLIC_PATHS = [
   '/forgot-password',
   '/feedback',
   '/privacy',
+  '/terms',
 ] as const;
 
 export const PROTECTED_PREFIXES = [

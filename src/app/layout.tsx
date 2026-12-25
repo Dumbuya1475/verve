@@ -4,6 +4,7 @@ import { AuthProvider } from '@/components/AuthProvider';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { ChristmasBanner } from '@/components/ChristmasBanner';
 import { FirebaseAnalytics } from '@/components/FirebaseAnalytics';
 import { SITE_NAME, SITE_TAGLINE, SITE_URL } from '@/lib/site';
 import './globals.css';
@@ -67,6 +68,7 @@ export default function RootLayout({
         <FirebaseAnalytics />
         <AuthProvider>
           <ServiceWorkerRegister />
+          <ChristmasBanner />
           <OfflineBanner />
           {children}
           <InstallPrompt />
